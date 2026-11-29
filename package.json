@@ -10,11 +10,11 @@
     "url": "git+https://github.com/tortrixx/index-translate-proxy.git"
   },
   "engines": {
-    "node": ">=20"
+    "node": "24.x"
   },
   "scripts": {
     "dev": "node test/local-server.mjs",
-    "test": "node test/run-tests.mjs",
-    "test:offline": "SKIP_UPSTREAM=1 node test/run-tests.mjs"
+    "test": "node --test test/run-tests.mjs test/stream-lifecycle.test.mjs",
+    "test:offline": "SKIP_UPSTREAM=1 npm test"
   }
 }

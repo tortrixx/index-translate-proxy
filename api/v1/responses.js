@@ -1,2 +1,2 @@
-// POST /v1/responses —— OpenAI Responses API 兼容
+// POST /v1/responses —— 透传上游 Responses API 的响应或错误
 export { default } from '../../lib/proxy.js';

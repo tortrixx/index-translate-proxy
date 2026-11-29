@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict';
+import { EventEmitter, getEventListeners, once } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { test } from 'node:test';
+import handler from '../lib/proxy.js';
+
+const firstEvent = Buffer.from('data: first\n\n');
+const doneEvent = Buffer.from('data: [DONE]\n\n');
+
+class SlowResponse extends EventEmitter {
+  pauseFirstWrite = true;
+  chunks = [];
+  headersSent = false;
+  writableEnded = false;
+  writableFinished = false;
+  destroyed = false;
+
+  setHeader() {}
+
+  write(chunk) {
+    assert.equal(this.destroyed || this.writableEnded, false);
+    this.headersSent = true;
+    this.chunks.push(chunk);
+    this.emit('chunk');
+    // 保持首块背压，直到测试显式触发 drain。
+    return !this.pauseFirstWrite || this.chunks.length > 1;
+  }
+
+  end() {
+    this.writableEnded = true;
+    this.writableFinished = true;
+  }
+
+  destroy() {
+    this.destroyed = true;
+    this.emit('close');
+  }
+}
+
+for (const scenario of ['finish', 'deadline']) {
+  test(`连续 SSE 在跨过模拟暂停后处理 55 秒边界 (${scenario})`, { timeout: 3_000 }, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    t.mock.method(console, 'warn', () => {});
+    const req = Object.assign(new PassThrough(), {
+      method: 'POST', url: '/v1/chat/completions',
+      headers: { 'content-type': 'application/json' },
+      body: { messages: [{ role: 'user', content: 'hello' }] },
+    });
+    const res = new SlowResponse();
+    res.pauseFirstWrite = false;
+    const fetching = once(req, 'fetching', { signal: AbortSignal.timeout(2_000) });
+    let sendHeaders;
+    let source;
+    let upstreamSignal;
+    t.mock.method(globalThis, 'fetch', (_, { signal }) => new Promise((resolve) => {
+      upstreamSignal = signal;
+      const body = new ReadableStream({
+        start(controller) {
+          source = controller;
+          signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+        },
+      });
+      sendHeaders = () => resolve(new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }));
+      req.emit('fetching');
+    }));
+    const pending = handler(req, res);
+    await fetching;
+    t.mock.timers.tick(20_000);
+    sendHeaders();
+
+    async function deliver(bytes) {
+      const written = once(res, 'chunk', { signal: AbortSignal.timeout(2_000) });
+      source.enqueue(bytes);
+      await written;
+    }
+    await deliver(firstEvent);
+    t.mock.timers.tick(20_000);
+    await deliver(firstEvent);
+    t.mock.timers.tick(14_999);
+    await deliver(firstEvent);
+    assert.equal(upstreamSignal.aborted, false);
+
+    if (scenario === 'finish') {
+      await deliver(doneEvent);
+      source.close();
+      await pending;
+      assert.equal(res.writableEnded, true);
+      assert.equal(res.destroyed, false);
+      assert.deepEqual(res.chunks, [firstEvent, firstEvent, firstEvent, doneEvent]);
+    } else {
+      t.mock.timers.tick(1);
+      await pending;
+      assert.equal(upstreamSignal.reason.code, 'proxy_deadline');
+      assert.equal(res.writableEnded, false);
+      assert.equal(res.destroyed, true);
+      assert.deepEqual(res.chunks, [firstEvent, firstEvent, firstEvent]);
+    }
+  });
+}
+
+async function startBackpressure(t) {
+  const req = Object.assign(new PassThrough(), {
+    method: 'POST', url: '/v1/chat/completions',
+    headers: { 'content-type': 'application/json' },
+    body: { messages: [{ role: 'user', content: 'hello' }] },
+  });
+  const res = new SlowResponse();
+  const timers = new Map();
+  t.mock.method(globalThis, 'setTimeout', (fn, ms) => {
+    const id = Symbol();
+    timers.set(id, { fn, ms });
+    return id;
+  });
+  t.mock.method(globalThis, 'clearTimeout', (id) => timers.delete(id));
+
+  let pulls = 0;
+  let cancelled = false;
+  let signal;
+  const stream = new ReadableStream({
+    pull(controller) {
+      pulls++;
+      if (pulls === 1) controller.enqueue(firstEvent);
+      else {
+        controller.enqueue(doneEvent);
+        controller.close();
+      }
+    },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  t.mock.method(globalThis, 'fetch', async (_, opts) => {
+    signal = opts.signal;
+    return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } });
+  });
+  const firstWrite = once(res, 'chunk', { signal: AbortSignal.timeout(2_000) });
+  const pending = handler(req, res);
+  await firstWrite;
+  assert.equal(pulls, 1);
+  assert.equal(res.listenerCount('drain'), 1);
+  assert.equal(timers.size, 1, '背压期间只有总时限计时器');
+  return { req, res, stream, pending, timers, signal, cancelled: () => cancelled };
+}
+
+function assertReleased({ req, res, stream, timers, signal }) {
+  assert.equal(stream.locked, false);
+  assert.equal(timers.size, 0);
+  assert.equal(getEventListeners(signal, 'abort').length, 0);
+  assert.equal(req.listenerCount('error'), 0);
+  for (const event of ['close', 'drain', 'error']) assert.equal(res.listenerCount(event), 0);
+}
+
+test('慢速下游触发背压，停止读取直到 drain，再按原字节完成', { timeout: 3_000 }, async (t) => {
+  const state = await startBackpressure(t);
+  state.res.emit('drain');
+  await state.pending;
+  assert.deepEqual(state.res.chunks, [firstEvent, doneEvent]);
+  assert.equal(state.res.writableEnded, true);
+  assert.equal(state.cancelled(), false);
+  assertReleased(state);
+});
+
+for (const cancellation of ['close', 'request-error', 'deadline']) {
+  test(`背压期间 ${cancellation} 会解除 drain 等待并清理资源`, { timeout: 3_000 }, async (t) => {
+    const state = await startBackpressure(t);
+    if (cancellation === 'deadline') {
+      t.mock.method(console, 'warn', () => {});
+      const [{ fn, ms }] = state.timers.values();
+      assert.equal(ms, 55_000);
+      fn();
+    } else if (cancellation === 'request-error') {
+      state.req.emit('error', new Error('aborted'));
+    } else {
+      state.res.destroy();
+      state.res.emit('close');
+    }
+    await state.pending;
+    assert.deepEqual(state.res.chunks, [firstEvent]);
+    assert.equal(state.signal.aborted, true);
+    assert.equal(state.cancelled(), true);
+    assert.equal(state.res.writableEnded, false);
+    assert.equal(state.res.destroyed, true);
+    assertReleased(state);
+  });
+}

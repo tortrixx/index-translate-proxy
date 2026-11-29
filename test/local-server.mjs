@@ -1,68 +1,99 @@
-/**
- * 本地模拟 Vercel 运行环境，用于在部署前验证代理逻辑、预览状态页。
- *
- * 刻意复刻了 Vercel 的两个关键行为，否则本地测过了线上仍可能翻车：
- *   1. vercel.json 里的 rewrites：/v1/* → /api/v1/*
- *   2. Node runtime 会把 application/json 请求体预解析到 req.body（流已被消费）
- *
- * 环境变量：
- *   PORT          监听端口（默认 8080）
- *   PREPARE_BODY  1=预解析 JSON body（默认，模拟 Vercel）；0=让 handler 自己读流
- *   PAGE_OVERRIDE 用别的文件替代 public/index.html（仅用于截图等特殊场景）
- */
-import fs from 'node:fs';
+// 复刻本项目的 Vercel rewrites、显式路由和 application/json body getter。
+import { readFile } from 'node:fs/promises';
 import http from 'node:http';
-import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import health from '../api/v1/index.js';
+import models from '../api/v1/models.js';
+import chat from '../api/v1/chat/completions.js';
+import completions from '../api/v1/completions.js';
+import responses from '../api/v1/responses.js';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-// 直接加载共享 handler；Vercel 上的路由由 api/v1/** 下的显式文件负责
-const handlerPath = path.join(here, '..', 'lib', 'proxy.js');
-const { default: handler } = await import(pathToFileURL(handlerPath).href);
+const { rewrites } = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url), 'utf8'));
+const routes = new Map([
+  ['/api/v1', health],
+  ['/api/v1/models', models],
+  ['/api/v1/chat/completions', chat],
+  ['/api/v1/completions', completions],
+  ['/api/v1/responses', responses],
+]);
 
-const PORT = Number(process.env.PORT || 8080);
-const PREPARE_BODY = process.env.PREPARE_BODY !== '0';
-const PAGE = process.env.PAGE_OVERRIDE || path.join(here, '..', 'public', 'index.html');
-
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-
-  // 静态状态页：本地打开 http://127.0.0.1:8080/ 就能预览 public/index.html
-  if ((url.pathname === '/' || url.pathname === '/index.html') && req.method === 'GET') {
-    const html = fs.readFileSync(PAGE);
-    res.statusCode = 200;
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.end(html);
-    return;
+function rewrite(pathname) {
+  for (const { source, destination } of rewrites) {
+    if (source === pathname) return destination;
+    const prefix = source.slice(0, -':path*'.length);
+    if (source.endsWith(':path*') && pathname.startsWith(prefix)) {
+      return destination.replace(':path*', pathname.slice(prefix.length));
+    }
   }
+  return pathname;
+}
 
-  // 1. 模拟 vercel.json rewrites
-  if (/^\/v1(\/|$)/.test(url.pathname)) {
-    req.url = '/api' + url.pathname + url.search;
-  }
-
-  // 2. 模拟 Vercel 对 JSON body 的预解析
-  if (PREPARE_BODY && req.method === 'POST' && /application\/json/i.test(req.headers['content-type'] || '')) {
-    const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
+export function createLocalServer({
+  prepareBody = process.env.PREPARE_BODY !== '0',
+  page = process.env.PAGE_OVERRIDE || new URL('../public/index.html', import.meta.url),
+} = {}) {
+  return http.createServer(async (req, res) => {
     try {
-      req.body = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
-    } catch {
-      req.body = undefined;
-    }
-  }
+      const url = new URL(req.url, 'http://localhost');
+      if ((url.pathname === '/' || url.pathname === '/index.html') && req.method === 'GET') {
+        const html = await readFile(page);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.end(html);
+        return;
+      }
 
-  try {
-    await handler(req, res);
-  } catch (err) {
-    if (!res.headersSent) {
-      res.statusCode = 500;
-      res.setHeader('Content-Type', 'application/json');
+      const path = rewrite(url.pathname).replace(/\/$/, '');
+      req.url = path + url.search;
+      const handler = routes.get(path);
+      if (!handler) {
+        res.writeHead(404).end();
+        return;
+      }
+      const contentType = req.headers['content-type']?.split(';')[0].trim().toLowerCase();
+      if (prepareBody && req.method === 'POST' && /^application\/(?:[\w.+-]+\+)?json$/.test(contentType)) {
+        const chunks = [];
+        // Vercel 在暴露 body getter 前先执行平台请求体限制。
+        let bytes = 0;
+        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+          bytes += chunk.length;
+          if (bytes > 4_500_000) {
+            res.writeHead(413).end();
+            return;
+          }
+          chunks.push(chunk);
+        }
+        const raw = Buffer.concat(chunks, bytes);
+        // Vercel 恢复已消费的 body。自定义 JSON 媒体类型的 getter 返回 undefined。
+        const replay = new PassThrough().end(raw);
+        req.read = replay.read.bind(replay);
+        Object.defineProperty(req, 'body', {
+          get() {
+            if (contentType !== 'application/json') return undefined;
+            try {
+              return bytes ? JSON.parse(raw) : {};
+            } catch {
+              throw Object.assign(new Error('Invalid JSON'), { statusCode: 400 });
+            }
+          },
+        });
+      }
+      await handler(req, res);
+    } catch (err) {
+      if (res.destroyed || req.aborted) return;
+      if (res.headersSent) res.destroy();
+      else {
+        console.error(err);
+        res.writeHead(500).end();
+      }
     }
-    res.end(JSON.stringify({ error: { message: String(err?.stack || err) } }));
-  }
-});
+  });
+}
 
-server.listen(PORT, () => {
-  console.log(`[local-server] http://127.0.0.1:${PORT}  (prepareBody=${PREPARE_BODY})`);
-});
+if (process.argv[1] && fileURLToPath(pathToFileURL(process.argv[1])) === fileURLToPath(import.meta.url)) {
+  const port = Number(process.env.PORT || 8080);
+  const server = createLocalServer();
+  server.listen(port, '127.0.0.1', () => {
+    console.log(`[local-server] http://127.0.0.1:${server.address().port}`);
+  });
+}
