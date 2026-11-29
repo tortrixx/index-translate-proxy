@@ -127,6 +127,20 @@ async function main() {
     return fallback ? `使用内置回退模型列表 (${fallback})` : data.data.map((m) => m.id).join(', ');
   });
 
+  await test('Vercel JSON 与自定义 JSON 媒体类型返回代理错误体', async () => {
+    for (const type of ['application/json', 'application/vendor+json']) {
+      const res = await request(`${BASE}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': type, ...authHeaders },
+        body: '{"messages":[]}',
+      });
+      assertEqual(res.status, 400, '状态码');
+      assertEqual(res.headers.get('access-control-allow-origin'), '*', 'ACAO');
+      assertEqual((await res.json()).error.code, 'invalid_messages', '代理错误码');
+    }
+    return '400 invalid_messages';
+  });
+
   await test('非流式翻译：中译英正确返回', async () => {
     const t0 = Date.now();
     const res = await chat(TRANSLATE('技术赋能创作，让交流跨越语言的界限。'));
