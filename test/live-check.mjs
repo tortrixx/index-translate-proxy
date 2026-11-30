@@ -37,8 +37,12 @@ function assertEqual(actual, expected, label) {
 
 const authHeaders = KEY ? { Authorization: `Bearer ${KEY}` } : {};
 
+function request(url, options) {
+  return fetch(url, { ...options, signal: AbortSignal.timeout(65_000) });
+}
+
 async function chat(body) {
-  return fetch(`${BASE}/v1/chat/completions`, {
+  return request(`${BASE}/v1/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: 'https://example.com', ...authHeaders },
     body: JSON.stringify(body),
@@ -57,7 +61,7 @@ async function main() {
   console.log(`目标服务: ${BASE}\n鉴权: ${KEY ? '已启用 PROXY_API_KEY' : '未启用（不带密钥）'}\n`);
 
   await test('状态页 GET / 可访问', async () => {
-    const res = await fetch(BASE);
+    const res = await request(BASE);
     assertEqual(res.status, 200, '状态码');
     const html = await res.text();
     assert(/Index-Translate/.test(html), '页面应包含服务标识');
@@ -65,17 +69,17 @@ async function main() {
   });
 
   await test('健康检查 GET /v1 返回服务信息', async () => {
-    const res = await fetch(`${BASE}/v1`, { headers: authHeaders });
+    const res = await request(`${BASE}/v1`, { headers: authHeaders });
     assertEqual(res.status, 200, '状态码');
     const data = await res.json();
     assertEqual(data.status, 'ok', 'status');
-    assert(/index-translate\.bilibili\.com/.test(data.upstream), 'upstream 应为官方地址');
+    assertEqual(data.service, 'index-translate-vercel-proxy', 'service');
     return `region=${res.headers.get('x-vercel-id') || 'n/a'}`;
   });
 
   if (KEY) {
     await test('错误密钥被拒绝（401）且带 CORS 头', async () => {
-      const res = await fetch(`${BASE}/v1/chat/completions`, {
+      const res = await request(`${BASE}/v1/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer wrong-key' },
         body: JSON.stringify(TRANSLATE('你好')),
@@ -86,7 +90,7 @@ async function main() {
     });
 
     await test('无密钥被拒绝（401）', async () => {
-      const res = await fetch(`${BASE}/v1/chat/completions`, {
+      const res = await request(`${BASE}/v1/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(TRANSLATE('你好')),
@@ -97,24 +101,44 @@ async function main() {
   }
 
   await test('OPTIONS 预检通过（浏览器跨域必需）', async () => {
-    const res = await fetch(`${BASE}/v1/chat/completions`, {
+    const res = await request(`${BASE}/v1/chat/completions`, {
       method: 'OPTIONS',
-      headers: { Origin: 'https://example.com', 'Access-Control-Request-Method': 'POST' },
+      headers: {
+        Origin: 'https://example.com',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'authorization, content-type',
+      },
     });
     assertEqual(res.status, 204, '状态码');
     assertEqual(res.headers.get('access-control-allow-origin'), '*', 'ACAO');
     assert(/POST/.test(res.headers.get('access-control-allow-methods') || ''), 'allow-methods 应含 POST');
+    assert(/\bauthorization\b/i.test(res.headers.get('access-control-allow-headers') || ''), '预检应显式允许 Authorization');
     await res.text();
     return '204 + ACAO:*';
   });
 
   await test('GET /v1/models 返回模型列表', async () => {
-    const res = await fetch(`${BASE}/v1/models`, { headers: { Origin: 'https://example.com', ...authHeaders } });
+    const res = await request(`${BASE}/v1/models`, { headers: { Origin: 'https://example.com', ...authHeaders } });
     assertEqual(res.status, 200, '状态码');
     assertEqual(res.headers.get('access-control-allow-origin'), '*', 'ACAO');
     const data = await res.json();
     assert(data.data.some((m) => m.id === 'Index-Translate-35B-A3B'), '应包含 Index-Translate-35B-A3B');
-    return data.data.map((m) => m.id).join(', ');
+    const fallback = res.headers.get('x-proxy-fallback');
+    return fallback ? `使用内置回退模型列表 (${fallback})` : data.data.map((m) => m.id).join(', ');
+  });
+
+  await test('Vercel JSON 与自定义 JSON 媒体类型返回代理错误体', async () => {
+    for (const type of ['application/json', 'application/vendor+json']) {
+      const res = await request(`${BASE}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': type, ...authHeaders },
+        body: '{"messages":[]}',
+      });
+      assertEqual(res.status, 400, '状态码');
+      assertEqual(res.headers.get('access-control-allow-origin'), '*', 'ACAO');
+      assertEqual((await res.json()).error.code, 'invalid_messages', '代理错误码');
+    }
+    return '400 invalid_messages';
   });
 
   await test('非流式翻译：中译英正确返回', async () => {
@@ -146,11 +170,9 @@ async function main() {
       stamps.push(Date.now());
       text += decoder.decode(value, { stream: true });
     }
-    const events = text.split('\n').filter((l) => l.startsWith('data: '));
-    assert(events.length >= 2, `应至少 2 个 SSE 事件，实际 ${events.length}`);
-    assert(text.includes('data: [DONE]'), '应带 [DONE]');
+    const events = text.split(/\r?\n/).filter((l) => l.startsWith('data: '));
+    assertEqual(events.pop(), 'data: [DONE]', 'SSE 结束标记');
     const assembled = events
-      .filter((l) => !l.includes('[DONE]'))
       .map((l) => {
         try {
           return JSON.parse(l.slice(6))?.choices?.[0]?.delta?.content || '';
@@ -161,7 +183,7 @@ async function main() {
       .join('');
     assert(assembled.trim().length > 0, '拼接后的译文不应为空');
     const span = stamps.length > 1 ? stamps[stamps.length - 1] - stamps[0] : 0;
-    return `${events.length} 事件 / ${reads} 次读取 / 跨度 ${span}ms · "${assembled.trim()}"`;
+    return `${events.length + 1} 事件 / ${reads} 次读取 / 跨度 ${span}ms · "${assembled.trim()}"`;
   });
 
   await test('扩展真实用法：批量 JSON 数组翻译（system prompt + 数组）', async () => {
@@ -191,7 +213,7 @@ async function main() {
   });
 
   await test('不支持的路径不被转发（404）', async () => {
-    const res = await fetch(`${BASE}/v1/definitely-not-a-real-endpoint`, {
+    const res = await request(`${BASE}/v1/definitely-not-a-real-endpoint`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeaders },
       body: '{}',

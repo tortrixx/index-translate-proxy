@@ -35,12 +35,11 @@ curl https://<项目名>.vercel.app/v1/chat/completions \
   -d '{"model":"Index-Translate-35B-A3B","messages":[{"role":"user","content":"请将以下文本翻译为英语，直接输出翻译结果。\n\n今天天气真好。"}]}'
 ```
 
-> **中国大陆用户**：`*.vercel.app` 直连会被 TLS reset，建议绑定自有域名 —— 见
-> [DEPLOY.md](DEPLOY.md#3-绑定自定义域名中国大陆必需)。
+> **中国大陆用户**：部分网络直连 `*.vercel.app` 时可能遇到 TLS 连接重置。可绑定自有域名，并从插件所在网络验证。见 [域名配置](DEPLOY.md#3-绑定自定义域名)。
 
 ## 插件配置
 
-以「沉浸式翻译」的自定义 OpenAI 兼容服务为例，Index-Translate 官方扩展同理：
+在 Trancy、沉浸式翻译等插件中选择自定义 OpenAI 兼容服务，并填写以下配置。
 
 | 配置项 | 值 |
 | --- | --- |
@@ -53,28 +52,21 @@ curl https://<项目名>.vercel.app/v1/chat/completions \
 
 ## API
 
-接口与 OpenAI 兼容，插件只需要 `chat/completions`：
+翻译插件使用 OpenAI 格式的 `chat/completions`。
 
 | 端点 | 说明 |
 | --- | --- |
 | `POST /v1/chat/completions` | 插件主入口 |
-| `POST /v1/responses` | OpenAI Responses API |
-| `POST /v1/completions` | 老式补全（上游未实现，原样透传其错误） |
-| `GET /v1/models` | 模型列表（上游不可用时回退内置表） |
-| `GET /v1` | 服务状态与配置自检（JSON） |
+| `POST /v1/responses` | 显式转发，支持情况取决于上游 |
+| `POST /v1/completions` | 显式转发旧式补全，支持情况取决于上游 |
+| `GET /v1/models` | 模型列表（回退时返回 200，并带 `X-Proxy-Fallback`） |
+| `GET /v1` | 代理自身的状态与插件配置（JSON） |
 
-支持 `stream: true` 的 SSE 流式响应；只放行上述路径，其余返回 404。
+Chat Completions 接受 JSON 对象，要求 `messages` 为非空数组。POST 端点透传上游状态码、错误体和 `Retry-After` 等响应头。上游开始发送前发生超时会返回 504，传输中断则关闭响应。状态页分别显示代理和模型列表状态，翻译是否可用可通过「翻译自检」或「流式自检」验证。
 
 ## 工作原理
 
-上游免费 API 有两个问题，导致插件无法直连：
-
-- **不返回任何 CORS 头** → 浏览器读不到响应体
-- **对扩展来源直接 412** → 带 `Origin: chrome-extension://…` 的请求被 WAF 拦截
-
-本服务在中间补上 CORS 头（含 4xx/5xx 响应），并且**不向上游转发 `Origin`**，从而绕开这两点。
-其余行为与官方 `python call_api.py --serve` 对齐：默认注入 `enable_thinking=false`、`temperature=0`
-（显式传值时不覆盖），逐块透传 SSE 不做缓冲。
+代理补齐 CORS（包括预检和代理生成的错误），隔离浏览器的 `Origin`、Cookie 和客户端密钥。Chat Completions 缺省使用 `Index-Translate-35B-A3B`、`temperature=0` 和 `chat_template_kwargs.enable_thinking=false`，保留客户端显式传入的有效参数及完整的 `messages`。上游 SSE 逐块按原字节转发。
 
 ## 环境变量
 
@@ -84,28 +76,29 @@ curl https://<项目名>.vercel.app/v1/chat/completions \
 | --- | --- | --- |
 | `PROXY_API_KEY` | 不设置 | 不设 = 完全开放。设置后必须带 `Authorization: Bearer <key>`，也支持 `?key=` |
 | `UPSTREAM_BASE` | 官方免费 API | 可改成自建的 vLLM / SGLang 端点，本服务即成为它的跨域网关 |
-| `CONNECT_TIMEOUT_MS` | `30000` | 建连超时，超时返回 504 |
-| `IDLE_TIMEOUT_MS` | `55000` | 流式空闲超时 |
+| `CONNECT_TIMEOUT_MS` | `30000` | 从发起上游请求到收到响应头，包含 DNS、建连和 TLS |
+| `IDLE_TIMEOUT_MS` | `55000` | 上游首个响应体数据及后续逐块读取的等待时间 |
+| `UPSTREAM_USER_AGENT` | `Index-Translate-Vercel-Proxy/1.0` | 转发用的 User-Agent |
 
 ## 限制
 
-- **请求体上限约 4.5 MB**（Vercel 平台限制），图片翻译的超大 base64 会被 413，需压缩图片
-- **单次函数最长 60s**（Hobby 上限，`vercel.json` 已设 `maxDuration: 60`；Pro 可提到 300）
-- **`*.vercel.app` 在中国大陆直连会被 TLS reset**（SNI 封锁，与 IP 无关），绑定自有域名即可解决
-- 上游是公益免费额度，请勿高频轰炸；如需防白嫖可加 `PROXY_API_KEY`
+- **请求体上限 4,500,000 字节**。Vercel 也会在函数前拦截超限请求，图片翻译遇到 413 时可压缩图片。见 [Vercel Functions 限制](https://vercel.com/docs/functions/limitations)。
+- **代理总时限 55 秒**，包含读取请求体、上游连接与传输、处理下游背压。`vercel.json` 将函数上限设置为 60 秒，给清理和发送错误留出余量。
+- 官方上游为免费公共服务，限流或故障时以实际响应为准。
 
 ## 开发
 
+项目使用 Node.js 24.x，Vercel 与 CI 均以 `package.json` 为准。
+
 ```bash
-node test/local-server.mjs                          # 本地 mock Vercel 环境 + 状态页：http://127.0.0.1:8080
-node test/run-tests.mjs                             # 17 个用例：CORS / 流式 / 鉴权 / body 改写 / 上游隔离
-npm run test:offline                                # 只跑离线用例（不访问外网，CI 跑的就是它）
-PROXY_URL=https://<域名> node test/live-check.mjs    # 对已部署实例跑 8 项真实请求验收
-./scripts/verify-domain.sh <域名>                    # DNS / 证书 / 直连 / 完整验收一把过
+npm run dev                                          # 本地状态页和代理：http://127.0.0.1:8080
+npm run test:offline                                 # 本地 mock 上游与流生命周期测试，CI 使用
+npm test                                             # 另外各请求一次官方非流式和流式翻译
+PROXY_URL=https://api.example.com node test/live-check.mjs
+./scripts/verify-domain.sh api.example.com
 ```
 
-`test/run-tests.mjs` 会 spawn 子进程，复刻 Vercel 的 `rewrites` 与「JSON body 预解析到 `req.body`」
-两个行为，因此本地通过的用例在线上同样成立。
+本地测试复刻路由重写、显式入口和 Vercel 的 JSON body getter。边缘路由、客户端断开传播和自定义域名可在 Vercel Preview 上复验。
 
 ## 相关
 

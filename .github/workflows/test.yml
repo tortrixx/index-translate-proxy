@@ -15,9 +15,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: package.json
 
-      # 用例会 spawn 子进程、复刻 Vercel 的 rewrites 与 JSON body 预解析行为，
-      # 并用本地 echo 服务验证请求体改写与头部隔离，全程不访问外网。
+      # 使用本地上游和临时端口，复刻 Vercel 路由与 JSON body getter。
       - name: Run tests
         run: npm run test:offline

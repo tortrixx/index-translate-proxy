@@ -1,352 +1,542 @@
-/**
- * 部署前验收测试：本地起 mock Vercel 环境，覆盖 CORS / 流式 / 鉴权 / 请求体改写。
- *
- *   node test/run-tests.mjs
- *
- * 其中 chat/completions 的端到端用例会真实访问 index-translate.bilibili.com。
- * 若只想跑离线用例（不依赖外网）：SKIP_UPSTREAM=1 node test/run-tests.mjs
- */
-import http from 'node:http';
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import path from 'node:path';
+import { once } from 'node:events';
+import http from 'node:http';
+import net from 'node:net';
+import { createInterface } from 'node:readline';
+import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const SERVER = path.join(here, 'local-server.mjs');
-const SKIP_UPSTREAM = process.env.SKIP_UPSTREAM === '1';
+const SERVER = fileURLToPath(new URL('./local-server.mjs', import.meta.url));
+const MODEL = 'Index-Translate-35B-A3B';
+const messages = [{ role: 'user', content: '请译为英文。\n\n今天天气真好。' }];
+const timeout = () => AbortSignal.timeout(5_000);
+const translation = { choices: [{ message: { role: 'assistant', content: 'Nice weather.' } }] };
+const firstEvent = Buffer.from('data: {"choices":[{"delta":{"content":"译文"}}]}\n\n');
+const doneEvent = Buffer.from('data: [DONE]\n\n');
 
-const results = [];
-let failures = 0;
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
-async function test(name, fn) {
+async function waitFor(promise) {
+  const signal = timeout();
+  let onAbort;
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
   try {
-    await fn();
-    results.push(`  ✅ ${name}`);
-  } catch (err) {
-    failures++;
-    results.push(`  ❌ ${name}\n       ${err.message}`);
+    return await Promise.race([promise, aborted]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
   }
 }
 
-function assert(cond, message) {
-  if (!cond) throw new Error(message);
+function fetchLocal(url, options) {
+  return fetch(url, { signal: timeout(), ...options });
 }
 
-function assertEqual(actual, expected, label) {
-  if (actual !== expected) throw new Error(`${label}: 期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`);
+function post(base, payload = { messages }, pathname = '/v1/chat/completions', options = {}) {
+  return fetchLocal(base + pathname, {
+    method: 'POST', body: JSON.stringify(payload), ...options,
+    headers: { 'Content-Type': 'application/json', ...options.headers },
+  });
 }
 
-function startProxy(env = {}) {
+async function startProxy(t, env) {
   const child = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, ...env },
+    env: {
+      ...process.env,
+      PORT: '0', PROXY_API_KEY: '', UPSTREAM_BASE: '', PREPARE_BODY: '1',
+      CONNECT_TIMEOUT_MS: '900', IDLE_TIMEOUT_MS: '700',
+      ...env,
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  child.stderr.on('data', (d) => process.stderr.write(`[proxy] ${d}`));
-  return child;
+  const closed = once(child, 'close');
+  t.after(async () => {
+    child.kill();
+    await waitFor(closed);
+  });
+
+  const log = [];
+  const stderr = createInterface({ input: child.stderr });
+  stderr.on('line', (line) => log.push(line));
+  const stdout = createInterface({ input: child.stdout });
+  const [line] = await Promise.race([
+    once(stdout, 'line', { signal: timeout() }),
+    closed.then(([code]) => { throw new Error(`Proxy exited (${code}): ${log.join('\n')}`); }),
+  ]);
+  const base = line.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+  assert.ok(base, line);
+  return { base };
 }
 
-async function waitReady(base, timeoutMs = 8000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`${base}/v1`, { signal: AbortSignal.timeout(1500) });
-      if (res.status > 0) return true;
-    } catch {
-      /* 还没起来 */
-    }
-    await new Promise((r) => setTimeout(r, 120));
-  }
-  throw new Error(`proxy not ready at ${base}`);
+async function listen(server) {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening', { signal: timeout() });
+  return server.address().port;
 }
 
-function makeEchoUpstream() {
-  const state = { captured: null };
+async function startMock(t) {
+  let modelReply = (req, res) => res.setHeader('Content-Type', 'application/json')
+    .end(JSON.stringify({ object: 'list', data: [{ id: MODEL }] }));
+  const interactions = new Map();
   const server = http.createServer(async (req, res) => {
-    if (req.method === 'GET' && req.url === '/__captured') {
-      res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify(state.captured));
-      return;
-    }
+    if (req.url === '/v1/models') return modelReply(req, res);
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
-    state.captured = {
-      method: req.method,
-      url: req.url,
-      headers: req.headers,
-      body: Buffer.concat(chunks).toString('utf-8'),
-    };
-    res.setHeader('Content-Type', 'application/json');
-    res.end(
-      JSON.stringify({
-        id: 'echo',
-        object: 'chat.completion',
-        model: 'echo',
-        choices: [{ index: 0, message: { role: 'assistant', content: 'ECHO' }, finish_reason: 'stop' }],
-      }),
-    );
-  });
-  return { server, state };
-}
-
-const ANTHROPIC = '请将以下文本翻译为英语，直接输出翻译结果，不要进行任何解释。\n\n今天天气真好。';
-
-async function chat(base, extra = {}, headers = {}) {
-  return fetch(`${base}/v1/chat/completions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...headers },
-    body: JSON.stringify({
-      model: 'Index-Translate-35B-A3B',
-      messages: [{ role: 'user', content: ANTHROPIC }],
-      max_tokens: 128,
-      ...extra,
-    }),
-  });
-}
-
-async function main() {
-  // ---------- A. 主服务（模拟 Vercel 预解析 body） ----------
-  const PORT_A = 8801;
-  const BASE_A = `http://127.0.0.1:${PORT_A}`;
-  const proxyA = startProxy({ PORT: String(PORT_A), PREPARE_BODY: '1' });
-  await waitReady(BASE_A);
-
-  try {
-    await test('OPTIONS 预检返回 204 且带 CORS 头', async () => {
-      const res = await fetch(`${BASE_A}/v1/chat/completions`, { method: 'OPTIONS' });
-      assertEqual(res.status, 204, '状态码');
-      assertEqual(res.headers.get('access-control-allow-origin'), '*', 'ACAO');
-      assert(/POST/.test(res.headers.get('access-control-allow-methods') || ''), 'allow-methods 应含 POST');
-      await res.text();
-    });
-
-    await test('GET /v1 返回服务状态 JSON', async () => {
-      const res = await fetch(`${BASE_A}/v1`);
-      assertEqual(res.status, 200, '状态码');
-      assertEqual(res.headers.get('access-control-allow-origin'), '*', 'ACAO');
-      const data = await res.json();
-      assertEqual(data.status, 'ok', 'status');
-      assert(/index-translate\.bilibili\.com/.test(data.upstream), 'upstream 应指向官方地址');
-    });
-
-    await test('GET /v1/models 返回模型列表并带 CORS', async () => {
-      const res = await fetch(`${BASE_A}/v1/models`);
-      assertEqual(res.status, 200, '状态码');
-      assertEqual(res.headers.get('access-control-allow-origin'), '*', 'ACAO');
-      const data = await res.json();
-      assert(Array.isArray(data.data) && data.data.length > 0, 'data 应为非空数组');
-      assert(data.data.some((m) => m.id === 'Index-Translate-35B-A3B'), '应包含 35B 模型');
-    });
-
-    await test('GET /v1/models 在上游不可用时回退到内置模型表', async () => {
-      // 指向一个不存在的上游
-      const PORT_F = 8805;
-      const BASE_F = `http://127.0.0.1:${PORT_F}`;
-      const proxyF = startProxy({
-        PORT: String(PORT_F),
-        UPSTREAM_BASE: 'http://127.0.0.1:1/v1',
-        CONNECT_TIMEOUT_MS: '1500',
-      });
-      try {
-        await waitReady(BASE_F);
-        const res = await fetch(`${BASE_F}/v1/models`);
-        assertEqual(res.status, 200, '状态码');
-        const data = await res.json();
-        assertEqual(data.data[0].id, 'Index-Translate-35B-A3B', '回退模型 id');
-        assertEqual(res.headers.get('x-proxy-fallback') !== null, true, '应带 x-proxy-fallback 标记');
-      } finally {
-        proxyF.kill('SIGKILL');
-      }
-    });
-
-    await test('未知路径 POST 返回 404（不转发任意路径）', async () => {
-      const res = await fetch(`${BASE_A}/v1/whatever`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-      });
-      assertEqual(res.status, 404, '状态码');
-      assertEqual(res.headers.get('access-control-allow-origin'), '*', '错误响应也要有 CORS（否则浏览器里看不到真实报错）');
-    });
-
-    if (!SKIP_UPSTREAM) {
-      await test('POST /v1/chat/completions 非流式真实翻译成功', async () => {
-        const res = await chat(BASE_A);
-        assertEqual(res.status, 200, '状态码');
-        assertEqual(res.headers.get('access-control-allow-origin'), '*', 'ACAO');
-        const data = await res.json();
-        const content = data?.choices?.[0]?.message?.content;
-        assert(typeof content === 'string' && content.trim().length > 0, '译文不应为空');
-        assert(/weather/i.test(content), `译文应为英文，实际: ${content}`);
-      });
-
-      await test('POST /v1/chat/completions 流式 SSE 增量返回', async () => {
-        const res = await chat(BASE_A, { stream: true });
-        assertEqual(res.status, 200, '状态码');
-        assert(/text\/event-stream/.test(res.headers.get('content-type') || ''), 'content-type 应为 SSE');
-        assertEqual(res.headers.get('access-control-allow-origin'), '*', 'ACAO');
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let text = '';
-        let reads = 0;
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          reads++;
-          text += decoder.decode(value, { stream: true });
-        }
-        const events = text.split('\n').filter((l) => l.startsWith('data: '));
-        assert(events.length >= 2, `应至少收到 2 个 SSE 事件，实际 ${events.length}`);
-        assert(text.includes('data: [DONE]'), '应带 [DONE] 结束标记');
-        const assembled = events
-          .filter((l) => !l.includes('[DONE]'))
-          .map((l) => {
-            try {
-              return JSON.parse(l.slice(6))?.choices?.[0]?.delta?.content || '';
-            } catch {
-              return '';
-            }
-          })
-          .join('');
-        assert(/weather/i.test(assembled), `拼接后的流式译文应含 weather，实际: ${assembled}`);
-        console.log(`       · 流式分片读取次数: ${reads}，事件数: ${events.length}`);
-      });
-    } else {
-      results.push('  ⏭  跳过真实上游用例（SKIP_UPSTREAM=1）');
+    const body = JSON.parse(Buffer.concat(chunks));
+    const response = interactions.get(body.model);
+    if (response) return response(req, res, body);
+    if (req.url !== '/v1/chat/completions') {
+      res.writeHead(404, { 'Content-Type': 'text/plain' }).end('Unsupported upstream endpoint');
+      return;
     }
-  } finally {
-    proxyA.kill('SIGKILL');
-  }
-
-  // ---------- B. 不预解析 body（handler 自己读流） ----------
-  const PORT_B = 8802;
-  const BASE_B = `http://127.0.0.1:${PORT_B}`;
-  const proxyB = startProxy({ PORT: String(PORT_B), PREPARE_BODY: '0' });
-  await waitReady(BASE_B);
-  try {
-    await test('未预解析 body 时 handler 能自己从流里读（PREPARE_BODY=0）', async () => {
-      const { server, state } = makeEchoUpstream();
-      await new Promise((r) => server.listen(0, '127.0.0.1', r));
-      const echoPort = server.address().port;
-      const PORT_C = 8803;
-      const BASE_C = `http://127.0.0.1:${PORT_C}`;
-      const proxyC = startProxy({
-        PORT: String(PORT_C),
-        PREPARE_BODY: '0',
-        UPSTREAM_BASE: `http://127.0.0.1:${echoPort}/v1`,
-      });
-      try {
-        await waitReady(BASE_C);
-        const res = await chat(BASE_C);
-        assertEqual(res.status, 200, '状态码');
-        assert(state.captured, '上游应收到请求');
-        const sent = JSON.parse(state.captured.body);
-        assertEqual(sent.messages[0].content.includes('今天天气真好'), true, 'body 应完整传到上游');
-      } finally {
-        proxyC.kill('SIGKILL');
-        server.close();
-      }
-    });
-  } finally {
-    proxyB.kill('SIGKILL');
-  }
-
-  // ---------- C. 请求体改写 / 头部隔离（echo 上游） ----------
-  const { server: echo, state } = makeEchoUpstream();
-  await new Promise((r) => echo.listen(0, '127.0.0.1', r));
-  const echoPort = echo.address().port;
-  const PORT_D = 8804;
-  const BASE_D = `http://127.0.0.1:${PORT_D}`;
-  const proxyD = startProxy({
-    PORT: String(PORT_D),
-    UPSTREAM_BASE: `http://127.0.0.1:${echoPort}/v1`,
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ ...translation, echo: { body, path: req.url, headers: req.headers } }));
   });
-  await waitReady(BASE_D);
-
-  try {
-    await test('默认注入 enable_thinking=false 与 temperature=0', async () => {
-      await chat(BASE_D, {}, { Authorization: 'Bearer index' });
-      const sent = JSON.parse(state.captured.body);
-      assertEqual(sent.chat_template_kwargs.enable_thinking, false, 'enable_thinking');
-      assertEqual(sent.temperature, 0, 'temperature');
-    });
-
-    await test('用户显式传入的 enable_thinking / temperature 不被覆盖', async () => {
-      await chat(BASE_D, { temperature: 0.7, chat_template_kwargs: { enable_thinking: true } });
-      const sent = JSON.parse(state.captured.body);
-      assertEqual(sent.chat_template_kwargs.enable_thinking, true, 'enable_thinking');
-      assertEqual(sent.temperature, 0.7, 'temperature');
-    });
-
-    await test('不把客户端 Authorization 泄漏给上游', async () => {
-      await chat(BASE_D, {}, { Authorization: 'Bearer super-secret-key' });
-      const auth = state.captured.headers.authorization;
-      assert(auth === undefined, `不应转发 Authorization，实际: ${auth}`);
-      assert(!state.captured.body.includes('super-secret-key'), 'body 里也不应出现密钥');
-    });
-
-    await test('转发路径与上游 UA 正确', async () => {
-      await chat(BASE_D);
-      assertEqual(state.captured.url, '/v1/chat/completions', '上游路径');
-      assert(/Index-Translate-Vercel-Proxy/.test(state.captured.headers['user-agent'] || ''), 'UA 应为代理标识');
-    });
-
-    await test('透传上游流式响应头与内容', async () => {
-      const res = await chat(BASE_D);
-      assertEqual(res.status, 200, '状态码');
-      const data = await res.json();
-      assertEqual(data.choices[0].message.content, 'ECHO', 'echo 内容');
-    });
-  } finally {
-    proxyD.kill('SIGKILL');
-    echo.close();
-  }
-
-  // ---------- D. 可选鉴权 ----------
-  const PORT_E = 8806;
-  const BASE_E = `http://127.0.0.1:${PORT_E}`;
-  const proxyE = startProxy({ PORT: String(PORT_E), PROXY_API_KEY: 'secret-key-123' });
-  await waitReady(BASE_E);
-  try {
-    await test('设置 PROXY_API_KEY 后无密钥返回 401（含 CORS 头）', async () => {
-      const res = await chat(BASE_E);
-      assertEqual(res.status, 401, '状态码');
-      assertEqual(res.headers.get('access-control-allow-origin'), '*', 'ACAO');
-      const data = await res.json();
-      assert(/api key/i.test(data.error.message), '应给出密钥错误说明');
-    });
-
-    await test('携带正确 Bearer 密钥可正常通过鉴权', async () => {
-      const res = await chat(BASE_E, {}, { Authorization: 'Bearer secret-key-123' });
-      assert(res.status !== 401, `不应再是 401，实际 ${res.status}`);
-      await res.text();
-    });
-
-    await test('支持 ?key= 查询参数鉴权（给无法自定义头的客户端）', async () => {
-      const res = await fetch(`${BASE_E}/v1/chat/completions?key=secret-key-123`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: 'Index-Translate-35B-A3B', messages: [{ role: 'user', content: 'hi' }] }),
-      });
-      assert(res.status !== 401, `不应再是 401，实际 ${res.status}`);
-      await res.text();
-    });
-
-    await test('GET /v1 状态接口在开启鉴权时也需密钥', async () => {
-      const res = await fetch(`${BASE_E}/v1`);
-      assertEqual(res.status, 401, '状态码');
-    });
-  } finally {
-    proxyE.kill('SIGKILL');
-  }
-
-  console.log('\n测试结果：');
-  console.log(results.join('\n'));
-  console.log(failures === 0 ? '\n🎉 全部通过' : `\n❌ ${failures} 个用例失败`);
-  process.exit(failures === 0 ? 0 : 1);
+  t.after(async () => {
+    const closed = once(server, 'close');
+    server.close();
+    server.closeAllConnections();
+    await waitFor(closed);
+  });
+  const port = await listen(server);
+  return {
+    url: `http://127.0.0.1:${port}/v1`,
+    setModelReply(fn) { modelReply = fn; },
+    respond(model, fn) { interactions.set(model, fn); },
+  };
 }
 
-main().catch((err) => {
-  console.error('测试脚本异常：', err);
-  process.exit(1);
+function watchResponse(upstream, model, start) {
+  const received = deferred();
+  const closed = deferred();
+  upstream.respond(model, (_, res) => {
+    res.once('close', () => closed.resolve());
+    start(res);
+    received.resolve(res);
+  });
+  return { received: received.promise, closed: closed.promise };
+}
+
+let upstream;
+let proxy;
+let raw;
+let auth;
+const cleanup = [];
+const fixture = { after: (fn) => cleanup.push(fn) };
+after(async () => {
+  const results = await Promise.allSettled(cleanup.map((close) => close()));
+  const errors = results.filter((result) => result.status === 'rejected').map((result) => result.reason);
+  if (errors.length) throw new AggregateError(errors, '测试资源清理失败');
+});
+
+before(async () => {
+  upstream = await startMock(fixture);
+  [proxy, raw, auth] = await Promise.all([
+    startProxy(fixture, { UPSTREAM_BASE: upstream.url }),
+    startProxy(fixture, { UPSTREAM_BASE: upstream.url, PREPARE_BODY: '0' }),
+    startProxy(fixture, { UPSTREAM_BASE: upstream.url, PROXY_API_KEY: 'mock-secret' }),
+  ]);
+});
+
+test('OPTIONS 显式允许 Authorization，且 204 没有响应体或 Content-Length', async () => {
+  const res = await fetchLocal(auth.base + '/v1/chat/completions', {
+    method: 'OPTIONS',
+    headers: {
+      Origin: 'chrome-extension://test', 'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'authorization, content-type',
+    },
+  });
+  assert.equal(res.status, 204);
+  assert.equal(res.headers.get('access-control-allow-origin'), '*');
+  assert.match(res.headers.get('access-control-allow-headers'), /\bAuthorization\b/);
+  assert.match(res.headers.get('access-control-allow-methods'), /POST/);
+  assert.equal(res.headers.get('content-length'), null);
+  assert.equal(await res.text(), '');
+});
+
+test('代理状态经重写与原生路径访问，HEAD 无响应体', async () => {
+  for (const path of ['/v1', '/api/v1/']) {
+    const res = await fetchLocal(proxy.base + path);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('access-control-allow-origin'), '*');
+    const data = await res.json();
+    assert.equal(data.status, 'ok');
+    assert.equal(data.upstream, upstream.url);
+    assert.equal(data.usage.model, MODEL);
+  }
+  const head = await fetchLocal(proxy.base + '/v1', { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
+});
+
+test('模型列表从本地上游取得，未标记回退', async () => {
+  const res = await fetchLocal(proxy.base + '/v1/models');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('access-control-allow-origin'), '*');
+  assert.equal(res.headers.get('x-proxy-fallback'), null);
+  assert.equal((await res.json()).data[0].id, MODEL);
+});
+
+for (const [status, body, reason] of [
+  [503, 'Unavailable', 'upstream_http_503'],
+  [200, '<html>not JSON</html>', 'invalid_model_list'],
+  [200, '{"data":[]}', 'invalid_model_list'],
+  [200, '{"data":[null]}', 'invalid_model_list'],
+  [200, null, 'upstream_timeout'],
+]) {
+  test(`模型列表回退原因可诊断 (${reason}, ${body ?? 'body stalled'})`, async () => {
+    let upstreamClosed;
+    upstream.setModelReply((req, res) => {
+      upstreamClosed = once(res, 'close');
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      // 503 的响应体故意不结束，验证回退会主动取消它。
+      if (body === null || status === 503) res.flushHeaders();
+      else res.end(body);
+    });
+    const res = await fetchLocal(proxy.base + '/v1/models');
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('x-proxy-fallback'), reason);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.equal((await res.json()).data[0].id, MODEL);
+    await waitFor(upstreamClosed);
+  });
+}
+
+test('未知路径返回 404，已知端点的错误方法返回 405 和对应 Allow', async () => {
+  for (const path of ['/v1/whatever', '/junk/v1', '/not-api']) {
+    const res = await post(proxy.base, {}, path);
+    assert.equal(res.status, 404);
+    await res.text();
+  }
+  for (const [path, method, allow] of [
+    ['/v1', 'POST', 'GET, HEAD, OPTIONS'],
+    ['/v1/models', 'POST', 'GET, HEAD, OPTIONS'],
+    ['/v1/chat/completions', 'GET', 'POST, OPTIONS'],
+    ['/v1/chat/completions', 'PUT', 'POST, OPTIONS'],
+  ]) {
+    const res = await fetchLocal(proxy.base + path, { method });
+    assert.equal(res.status, 405);
+    assert.equal(res.headers.get('allow'), allow);
+    assert.equal((await res.json()).error.code, 'method_not_allowed');
+  }
+});
+
+test('旧式 Completions 和 Responses 显式路由转发上游状态，不伪造支持', async () => {
+  upstream.respond('passthrough', (req, res, body) => {
+    res.setHeader('Content-Type', 'application/json').end(JSON.stringify({ path: req.url, body }));
+  });
+  for (const [path, input] of [
+    ['/v1/completions', { prompt: ['hello'] }],
+    ['/v1/responses', { input: [{ role: 'user', content: 'hello' }] }],
+  ]) {
+    const body = { model: 'passthrough', ...input };
+    const res = await post(proxy.base, body, path);
+    assert.deepEqual(await res.json(), { path, body });
+    const unsupported = await post(proxy.base, { model: MODEL, ...input }, path);
+    assert.equal(unsupported.status, 404);
+    assert.equal(await unsupported.text(), 'Unsupported upstream endpoint');
+  }
+});
+
+test('预解析、手动读流、JSON 媒体类型与无 Content-Type 保持翻译兼容', async () => {
+  for (const [base, contentType] of [
+    [proxy.base, 'application/json; charset=utf-8'],
+    [raw.base, 'application/json'],
+    [proxy.base, 'application/vendor+json'],
+    [proxy.base, null],
+  ]) {
+    const headers = contentType ? { 'Content-Type': contentType } : {};
+    const res = await fetchLocal(base + '/v1/chat/completions', {
+      method: 'POST', headers, body: Buffer.from(JSON.stringify({ messages })),
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('access-control-allow-origin'), '*');
+    assert.match(res.headers.get('content-type'), /application\/json/);
+    const data = await res.json();
+    assert.equal(data.choices[0].message.content, 'Nice weather.');
+    assert.deepEqual(data.echo.body, {
+      messages, model: MODEL, temperature: 0, chat_template_kwargs: { enable_thinking: false },
+    });
+  }
+});
+
+test('显式参数、复杂消息和客户端的翻译指令保持不变，隔离浏览器头部', async () => {
+  const body = {
+    model: 'custom-model', temperature: 0.7, max_tokens: 128,
+    chat_template_kwargs: { enable_thinking: true, custom: ['keep'] },
+    messages: [
+      { role: 'system', content: '客户端自己的翻译指令' },
+      { role: 'user', content: [{ type: 'text', text: '你好' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,a' } }] },
+    ],
+  };
+  const res = await post(proxy.base, body, '/api/v1/chat/completions', {
+    headers: { Authorization: 'Bearer mock-secret', 'X-Api-Key': 'mock-key', Origin: 'chrome-extension://test', Cookie: 'mock=cookie' },
+  });
+  const { echo } = await res.json();
+  assert.deepEqual(echo.body, body);
+  assert.equal(echo.path, '/v1/chat/completions');
+  for (const header of ['authorization', 'x-api-key', 'origin', 'cookie']) {
+    assert.equal(echo.headers[header], undefined);
+  }
+  assert.match(echo.headers['user-agent'], /^Index-Translate-Vercel-Proxy\//);
+});
+
+for (const [body, type, status, code] of [
+  ['{broken', 'application/json', 400, 'invalid_json'],
+  ['', 'application/json', 400, 'empty_body'],
+  ['null', 'application/json', 400, 'invalid_body'],
+  ['[]', 'application/json', 400, 'invalid_body'],
+  ['"{}"', 'application/json', 400, 'invalid_body'],
+  ['{}', 'application/json', 400, 'invalid_messages'],
+  ['{"messages":[]}', 'application/json', 400, 'invalid_messages'],
+  ['{"messages":{}}', 'application/json', 400, 'invalid_messages'],
+  ['{"messages":[{}],"chat_template_kwargs":[]}', 'application/json', 400, 'invalid_chat_template_kwargs'],
+  ['{}', 'text/plain', 415, 'unsupported_media_type'],
+]) {
+  test(`拒绝异常请求 (${code}: ${body || '空'})`, async () => {
+    for (const base of [proxy.base, raw.base]) {
+      const res = await fetchLocal(base + '/v1/chat/completions', {
+        method: 'POST', headers: { 'Content-Type': type }, body,
+      });
+      assert.equal(res.status, status);
+      assert.equal((await res.json()).error.code, code);
+    }
+  });
+}
+
+test('Content-Length 与 chunked 请求各自在上限处返回 413', async () => {
+  const oversized = Buffer.alloc(4_500_001, 0x61);
+  for (const [base, chunked] of [[proxy.base, false], [raw.base, false], [raw.base, true]]) {
+    const res = await fetchLocal(base + '/v1/chat/completions', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: chunked ? (async function* () {
+        yield oversized.subarray(0, 4_500_000);
+        yield oversized.subarray(4_500_000);
+      })() : oversized,
+      duplex: 'half',
+    });
+    assert.equal(res.status, 413);
+    await res.text();
+  }
+});
+
+test('恰好 4.5 MB 的 JSON 请求可补齐默认参数并转发', async () => {
+  const payload = { model: 'boundary', messages: [{ role: 'user', content: '' }] };
+  payload.messages[0].content = '译'.repeat((4_500_000 - Buffer.byteLength(JSON.stringify(payload))) / 3);
+  let body = JSON.stringify(payload);
+  body += ' '.repeat(4_500_000 - Buffer.byteLength(body));
+  assert.equal(Buffer.byteLength(body), 4_500_000);
+  upstream.respond('boundary', (req, res, data) => {
+    res.setHeader('Content-Type', 'application/json').end(JSON.stringify({
+      temperature: data.temperature, thinking: data.chat_template_kwargs?.enable_thinking,
+      bytes: Buffer.byteLength(data.messages[0].content),
+    }));
+  });
+  const expected = { temperature: 0, thinking: false, bytes: Buffer.byteLength(payload.messages[0].content) };
+  for (const [base, chunked] of [[proxy.base, false], [proxy.base, true], [raw.base, false], [raw.base, true]]) {
+    const res = await post(base, undefined, undefined, {
+      body: chunked ? (async function* () { yield body; })() : body,
+      duplex: 'half',
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), expected);
+  }
+});
+
+test('可选鉴权兼容 Bearer、X-API-Key、query key；状态接口也遵守配置', async () => {
+  const rejected = await post(auth.base);
+  assert.equal(rejected.status, 401);
+  assert.equal(rejected.headers.get('access-control-allow-origin'), '*');
+  assert.equal((await rejected.json()).error.code, 'invalid_api_key');
+  const health = await fetchLocal(auth.base + '/v1');
+  assert.equal(health.status, 401);
+  await health.text();
+  for (const [suffix, headers] of [
+    ['', { Authorization: 'Bearer mock-secret' }],
+    ['', { 'X-API-Key': 'mock-secret' }],
+    ['?key=mock-secret', {}],
+  ]) {
+    const res = await post(auth.base, { messages }, '/v1/chat/completions' + suffix, { headers });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).echo.path, '/v1/chat/completions');
+  }
+});
+
+for (const status of [429, 500, 502, 503, 504]) {
+  test(`透传上游 HTTP ${status} 和错误详情`, async () => {
+    const error = status === 502 ? 'bad gateway' : JSON.stringify({ error: { message: 'upstream', status } });
+    const type = status === 502 ? 'text/plain' : 'application/json';
+    upstream.respond(`error-${status}`, (req, res) => {
+      res.writeHead(status, { 'Content-Type': type, 'Retry-After': '7', 'X-Request-Id': 'upstream-id' }).end(error);
+    });
+    const res = await post(proxy.base, { model: `error-${status}`, messages });
+    assert.equal(res.status, status);
+    assert.equal(res.headers.get('content-type'), type);
+    assert.equal(res.headers.get('retry-after'), '7');
+    assert.equal(res.headers.get('x-request-id'), 'upstream-id');
+    assert.equal(await res.text(), error);
+  });
+}
+
+test('上游不返回响应头时，代理以 504 结束并关闭对应请求', async () => {
+  const watch = watchResponse(upstream, 'no-headers', () => {});
+  const res = await post(proxy.base, { model: 'no-headers', messages });
+  assert.equal(res.status, 504);
+  assert.match((await res.json()).error.message, /waiting for upstream headers/);
+  await waitFor(watch.closed);
+});
+
+test('TCP 建连成功但 TLS 握手无响应也受响应头时限约束', async (t) => {
+  const sockets = new Set();
+  const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+  });
+  t.after(async () => {
+    const closed = once(server, 'close');
+    server.close();
+    for (const socket of sockets) socket.destroy();
+    await waitFor(closed);
+  });
+  const port = await listen(server);
+  const stalled = await startProxy(t, {
+    UPSTREAM_BASE: `https://127.0.0.1:${port}/v1`,
+    CONNECT_TIMEOUT_MS: '350',
+  });
+  const res = await post(stalled.base);
+  assert.equal(res.status, 504);
+  assert.equal((await res.json()).error.code, 'upstream_timeout');
+});
+
+test('上游已发头但无首块时，代理仍可返回 504 JSON', async () => {
+  const watch = watchResponse(upstream, 'no-body', (res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' }).flushHeaders();
+  });
+  const res = await post(proxy.base, { model: 'no-body', messages, stream: true });
+  assert.equal(res.status, 504);
+  assert.match((await res.json()).error.message, /first upstream body bytes/);
+  await waitFor(watch.closed);
+});
+
+test('上游连通失败返回 502，代理状态仍可用且 models 可回退', async (t) => {
+  // 占住端口但在接收连接后立即断开，避免依赖某个固定端口空闲。
+  const server = net.createServer((socket) => socket.destroy());
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const disconnected = await startProxy(t, { UPSTREAM_BASE: `http://127.0.0.1:${await listen(server)}/v1` });
+  const res = await post(disconnected.base);
+  assert.equal(res.status, 502);
+  assert.equal((await res.json()).error.code, 'upstream_unreachable');
+  const status = await fetchLocal(disconnected.base + '/v1');
+  assert.equal((await status.json()).status, 'ok');
+  const fallback = await fetchLocal(disconnected.base + '/v1/models');
+  assert.equal(fallback.headers.get('x-proxy-fallback'), 'upstream_unreachable');
+  assert.equal((await fallback.json()).data[0].id, MODEL);
+});
+
+test('分片 SSE 首块增量到达，跨块 UTF-8、同块多事件与 DONE 字节保持原样', async () => {
+  const split = firstEvent.indexOf(Buffer.from('译')) + 1;
+  const watch = watchResponse(upstream, 'stream', (res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+    res.write(firstEvent.subarray(0, split));
+  });
+  const res = await post(proxy.base, { model: 'stream', messages, stream: true });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /text\/event-stream/);
+  assert.match(res.headers.get('cache-control'), /no-transform/);
+  assert.equal(res.headers.get('x-accel-buffering'), 'no');
+  const reader = res.body.getReader();
+  try {
+    const { value } = await reader.read();
+    assert.deepEqual(Buffer.from(value), firstEvent.subarray(0, split));
+    const peer = await waitFor(watch.received);
+    peer.end(Buffer.concat([firstEvent.subarray(split), firstEvent, doneEvent]));
+    const chunks = [value];
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      chunks.push(next.value);
+    }
+    assert.deepEqual(Buffer.concat(chunks), Buffer.concat([firstEvent, firstEvent, doneEvent]));
+  } finally {
+    reader.releaseLock();
+  }
+});
+
+for (const failure of ['idle', 'disconnect']) {
+  test(`部分 SSE 后上游 ${failure} 会使客户端读流失败，不伪造 DONE/正常 EOF`, async () => {
+    const watch = watchResponse(upstream, failure, (res) => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write(firstEvent);
+    });
+    const res = await post(proxy.base, { model: failure, messages, stream: true });
+    assert.equal(res.status, 200);
+    const reader = res.body.getReader();
+    try {
+      assert.deepEqual(Buffer.from((await reader.read()).value), firstEvent);
+      if (failure === 'disconnect') (await waitFor(watch.received)).destroy();
+      await assert.rejects(reader.read(), (err) => err.name === 'TypeError');
+      await waitFor(watch.closed);
+    } finally {
+      reader.releaseLock();
+    }
+  });
+}
+
+test('客户端取消等待响应头及中途 SSE，只终止各自上游连接', async () => {
+  const pending = watchResponse(upstream, 'cancel-pending', () => {});
+  const cancelled = watchResponse(upstream, 'cancel-sse', (res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' }).write(firstEvent);
+  });
+  const survivor = watchResponse(upstream, 'survives', (res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' }).write(firstEvent);
+  });
+  const a = new AbortController();
+  const b = new AbortController();
+  const interruptedBeforeHeaders = assert.rejects(
+    post(proxy.base, { model: 'cancel-pending', messages }, undefined, { signal: AbortSignal.any([timeout(), a.signal]) }),
+    { name: 'AbortError' },
+  );
+  const [stream, good] = await Promise.all([
+    post(proxy.base, { model: 'cancel-sse', messages }, undefined, { signal: AbortSignal.any([timeout(), b.signal]) }),
+    post(proxy.base, { model: 'survives', messages }),
+    waitFor(pending.received),
+  ]);
+  assert.equal(stream.status, 200);
+  const reader = stream.body.getReader();
+  try {
+    assert.deepEqual(Buffer.from((await reader.read()).value), firstEvent);
+    a.abort();
+    b.abort();
+    b.abort();
+    await interruptedBeforeHeaders;
+    await assert.rejects(reader.read(), { name: 'AbortError' });
+    await Promise.all([waitFor(pending.closed), waitFor(cancelled.closed)]);
+    (await waitFor(survivor.received)).end(doneEvent);
+    assert.deepEqual(Buffer.from(await good.arrayBuffer()), Buffer.concat([firstEvent, doneEvent]));
+  } finally {
+    reader.releaseLock();
+  }
+});
+
+test('官方上游非流式翻译', { skip: process.env.SKIP_UPSTREAM === '1', timeout: 40_000 }, async (t) => {
+  const live = await startProxy(t, { CONNECT_TIMEOUT_MS: '30000', IDLE_TIMEOUT_MS: '55000' });
+  const res = await post(live.base, { messages, max_tokens: 128 }, undefined, { signal: AbortSignal.timeout(35_000) });
+  assert.equal(res.status, 200);
+  assert.match((await res.json()).choices[0].message.content, /weather/i);
+});
+
+test('官方上游 SSE 翻译', { skip: process.env.SKIP_UPSTREAM === '1', timeout: 40_000 }, async (t) => {
+  const live = await startProxy(t, { CONNECT_TIMEOUT_MS: '30000', IDLE_TIMEOUT_MS: '55000' });
+  const res = await post(live.base, { messages, max_tokens: 128, stream: true }, undefined, { signal: AbortSignal.timeout(35_000) });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /text\/event-stream/);
+  const lines = (await res.text()).split(/\r?\n/).filter((line) => line.startsWith('data: '));
+  assert.equal(lines.pop(), 'data: [DONE]');
+  assert.match(lines.map((line) => JSON.parse(line.slice(6)).choices[0]?.delta?.content ?? '').join(''), /weather/i);
 });
