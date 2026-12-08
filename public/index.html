@@ -306,16 +306,13 @@
           let data = [];
           let text = "";
           let complete = false;
-          let firstAt;
-          let chunks = 0;
+          let firstChunkAt;
+          let firstTextAt;
 
           try {
             for (;;) {
               const { value, done } = await reader.read();
-              if (value) {
-                firstAt ??= performance.now() - t0;
-                chunks++;
-              }
+              if (value?.length) firstChunkAt ??= performance.now() - t0;
               buffer += decoder.decode(value, { stream: !done });
               for (;;) {
                 const end = buffer.search(/[\r\n]/);
@@ -332,7 +329,10 @@
                   }
                   const event = JSON.parse(payload);
                   if (event.error) throw new Error(event.error.message || "上游返回 SSE 错误");
-                  text += event.choices?.[0]?.delta?.content || "";
+                  const content = event.choices?.[0]?.delta?.content;
+                  if (!content) continue;
+                  text += content;
+                  if (firstTextAt === undefined && text.trim()) firstTextAt = performance.now() - t0;
                   setResult(text);
                 } else if (line.startsWith("data:")) {
                   data.push(line.slice(5).replace(/^ /, ""));
@@ -342,7 +342,10 @@
             }
             if (!complete) throw new Error("流式响应提前结束，缺少 [DONE]");
             if (!text.trim()) throw new Error("未收到译文");
-            return { text, summary: "首块 " + Math.round(firstAt) + " ms · " + chunks + " 个数据块" };
+            return {
+              text,
+              summary: "首块 " + Math.round(firstChunkAt) + " ms · 首段译文 " + Math.round(firstTextAt) + " ms",
+            };
           } catch (err) {
             if (text) showRaw(text);
             await reader.cancel().catch(() => {});

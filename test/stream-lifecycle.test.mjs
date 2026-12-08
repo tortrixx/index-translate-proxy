@@ -10,12 +10,15 @@ const doneEvent = Buffer.from('data: [DONE]\n\n');
 class SlowResponse extends EventEmitter {
   pauseFirstWrite = true;
   chunks = [];
+  headers = new Map();
   headersSent = false;
   writableEnded = false;
   writableFinished = false;
   destroyed = false;
 
-  setHeader() {}
+  setHeader(name, value) {
+    this.headers.set(name.toLowerCase(), value);
+  }
 
   write(chunk) {
     assert.equal(this.destroyed || this.writableEnded, false);
@@ -36,6 +39,25 @@ class SlowResponse extends EventEmitter {
     this.emit('close');
   }
 }
+
+test('仅显式 stream: true 请求未压缩的上游响应', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 204 }));
+  for (const stream of [true, false, undefined, 'true']) {
+    const req = Object.assign(new PassThrough(), {
+      method: 'POST', url: '/v1/chat/completions',
+      headers: { 'content-type': 'application/json' },
+      body: { messages: [{ role: 'user', content: 'hello' }], stream },
+    });
+    const res = new SlowResponse();
+    await handler(req, res);
+
+    const { headers, body } = fetch.mock.calls.at(-1).arguments[1];
+    assert.equal(headers['Accept-Encoding'], stream === true ? 'identity' : undefined);
+    assert.equal(JSON.parse(body).stream, stream);
+    assert.equal(res.statusCode, 204);
+    assert.match(res.headers.get('server-timing'), /^proxy_request;dur=\d+\.\d, upstream_headers;dur=\d+\.\d$/);
+  }
+});
 
 for (const scenario of ['finish', 'deadline']) {
   test(`连续 SSE 在跨过模拟暂停后处理 55 秒边界 (${scenario})`, { timeout: 3_000 }, async (t) => {
@@ -67,6 +89,9 @@ for (const scenario of ['finish', 'deadline']) {
     await fetching;
     t.mock.timers.tick(20_000);
     sendHeaders();
+    await new Promise(setImmediate);
+    assert.equal(res.headersSent, false);
+    assert.equal(res.headers.has('server-timing'), false);
 
     async function deliver(bytes) {
       const written = once(res, 'chunk', { signal: AbortSignal.timeout(2_000) });
@@ -74,6 +99,7 @@ for (const scenario of ['finish', 'deadline']) {
       await written;
     }
     await deliver(firstEvent);
+    assert.match(res.headers.get('server-timing'), /^proxy_request;dur=\d+\.\d, upstream_headers;dur=\d+\.\d, upstream_first_chunk;dur=\d+\.\d$/);
     t.mock.timers.tick(20_000);
     await deliver(firstEvent);
     t.mock.timers.tick(14_999);
