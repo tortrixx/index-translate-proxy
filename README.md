@@ -68,6 +68,10 @@ Chat Completions 接受 JSON 对象，要求 `messages` 为非空数组。POST �
 
 代理补齐 CORS（包括预检和代理生成的错误），隔离浏览器的 `Origin`、Cookie 和客户端密钥。Chat Completions 缺省使用 `Index-Translate-35B-A3B`、`temperature=0` 和 `chat_template_kwargs.enable_thinking=false`，保留客户端显式传入的有效参数及完整的 `messages`。上游 SSE 逐块按原字节转发。
 
+显式传入 `"stream": true` 时，代理请求上游返回未压缩的响应，减少 SSE 事件被压缩层攒住的可能。状态页的流式自检分别显示收到首块和首段译文的时间。
+
+转发的 POST 响应通过 `Server-Timing` 提供函数内耗时（毫秒）。`proxy_request` 是发起上游请求前的处理时间，`upstream_headers` 是到收到上游响应头的时间，`upstream_first_chunk` 是上游响应头到首个响应体数据块的时间（有响应体时提供）。计时从代理处理请求时开始，端到端耗时可在客户端另行测量。
+
 ## 环境变量
 
 全部可选，在 Vercel 项目 **Settings → Environment Variables** 配置，改完需 Redeploy：
