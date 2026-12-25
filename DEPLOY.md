@@ -29,6 +29,7 @@ npx vercel deploy --prod    # 验收后部署到生产
 ## 2. 运行配置
 
 - 环境变量均为可选。已有部署可沿用现有值。变量说明见 [README](README.md#环境变量)。
+- 默认模型是 `Index-Translate-9B`（上游官方推荐用于交互式翻译/流式接口），仍可在插件或请求里显式指定 `Index-Translate-35B-A3B`。请求官方通用模型而上游在输出前超时、断连或返回 408/429/5xx 时，代理按 `FALLBACK_MODELS` 自动降级（默认 35B → 9B → 2B），响应头 `X-Proxy-Model` 为实际模型。SSE 一旦开始输出就不会重试；4xx 不降级。详见 [README](README.md#api)。
 - `vercel.json` 保留香港区域 `hkg1`。需要改区域时可编辑该字段，或移除该字段后在项目设置中选择区域。
 - 项目将函数上限设为 60 秒。Vercel Hobby 启用 Fluid Compute 时平台上限为 300 秒，旧版非 Fluid 项目的上限为 60 秒。代理从 handler 开始最多处理 55 秒，给取消上游与结束下游连接预留余量。总时限包括等待模型推理及传输，即使 SSE 持续输出也会在时限到达时结束。见 [Vercel 时长配置](https://vercel.com/docs/functions/configuring-functions/duration)。
 - `CONNECT_TIMEOUT_MS` 和 `IDLE_TIMEOUT_MS` 接受正整数毫秒，超出总时限的值按 55 秒处理。请求总时限优先。下游背压期间暂停计算上游空闲时间。
@@ -65,4 +66,5 @@ PROXY_URL=https://api.example.com node test/live-check.mjs
 | 返回上游 412 | 检查上游地址与 Vercel 出口。历史对照中 Cloudflare Workers 的出口曾收到 412 |
 | 图片翻译返回 413 | 将请求缩小到 4.5 MB 以内 |
 | `/v1/models` 返回 200 且带 `X-Proxy-Fallback` | 当前是内置列表。该响应头区分上游 HTTP 错误、超时、连接失败和列表内容异常 |
-| 返回 504 或已开始的 SSE 中途断开 | 查看函数日志中的 `code` 与 `elapsed_ms`。代理生成的 504 包含 `upstream_timeout` 或 `proxy_deadline`。若收到上游 429，检查 `Retry-After` |
+| 返回 504 或已开始的 SSE 中途断开 | 查看函数日志中的 `code` 与 `elapsed_ms`。代理生成的 504 包含 `upstream_timeout` 或 `proxy_deadline`。若收到上游 429，检查 `Retry-After`。日志里的 `event: model_fallback` 表示已自动降级，响应头 `X-Proxy-Model` 是实际使用的模型 |
+| 35B 翻译持续超时、`/v1/models` 却正常 | 这是上游 `Index-Translate-35B-A3B` 公共服务的故障（如 [Index-Translate#54](https://github.com/bilibili/Index-Translate/issues/54)），不是 Vercel 或代理的问题。代理会降级到 9B；也可在插件里直接改用默认的 `Index-Translate-9B` |

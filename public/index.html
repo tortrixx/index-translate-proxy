@@ -154,7 +154,7 @@
 
           <dt>模型 Model</dt>
           <dd>
-            <code id="model">Index-Translate-35B-A3B</code>
+            <code id="model">Index-Translate-9B</code>
             <button class="ghost" data-copy="model" aria-label="复制模型名称" type="button">复制</button>
           </dd>
 
@@ -199,7 +199,7 @@
       (() => {
         const $ = (id) => document.getElementById(id);
         const apiBase = location.origin + "/v1";
-        const model = $("model").textContent;
+        let model = $("model").textContent;
         const result = $("result");
         const timing = $("timing");
         const buttons = [$("run"), $("runStream")];
@@ -263,6 +263,10 @@
             $("upstream").textContent = data.upstream || "—";
             $("endpoints").textContent = (data.endpoints || []).join("　");
             $("authState").textContent = "无需密钥，开放访问";
+            if (data.usage?.model) {
+              model = data.usage.model;
+              $("model").textContent = model;
+            }
           } catch (err) {
             setStatus("bad", "代理状态异常");
             $("modelStatus").textContent = "未检查";
@@ -382,6 +386,7 @@
 
             let text;
             let summary;
+            const servedModel = res.headers.get("x-proxy-model");
             if (stream) {
               ({ text, summary } = await readSse(res, t0));
               showRaw(text);
@@ -394,7 +399,8 @@
             }
             setResult(text.trim());
             const elapsed = "耗时 " + Math.round(performance.now() - t0) + " ms";
-            timing.textContent = [stream ? "流式正常" : "翻译正常", elapsed, summary].filter(Boolean).join(" · ");
+            const fallbackNote = servedModel && servedModel !== model ? "已降级为 " + servedModel : "";
+            timing.textContent = [stream ? "流式正常" : "翻译正常", fallbackNote, elapsed, summary].filter(Boolean).join(" · ");
           } catch (err) {
             timing.textContent = "自检失败";
             setResult(err.name === "TimeoutError" ? "自检请求超时" : err.message, true);
