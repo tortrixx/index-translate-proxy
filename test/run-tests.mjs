@@ -543,6 +543,15 @@ test('以默认模型发起请求时使用官方推荐的 9B', async () => {
   assert.equal(res.headers.get('x-proxy-model'), DEFAULT_MODEL);
 });
 
+test('模型名不能安全写入响应头时跳过诊断头，不影响代理响应', async () => {
+  for (const model of ['中文模型', 'bad\nmodel']) {
+    const res = await post(proxy.base, { model, messages });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('x-proxy-model'), null);
+    assert.equal((await res.json()).echo.body.model, model);
+  }
+});
+
 test('35B 等待响应头超时后降级 9B，并在冷却期内跳过 35B', { timeout: 15_000 }, async (t) => {
   let hits = 0;
   const closed = deferred();
