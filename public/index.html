@@ -83,7 +83,7 @@
       #modelStatus { overflow-wrap: anywhere }
       #refresh { border-radius: 50%; background: var(--surface); box-shadow: 0 0 0 1px var(--edge), var(--shadow); flex: none }
       .section { margin: 32px 0 15px; gap: 14px }
-      #scope { margin-top: 3px }
+      .check-tools { padding-bottom: 14px; gap: 10px }
       .btn, .switch label {
         font-size: 13px; font-weight: 550; justify-content: center; gap: 7px; white-space: nowrap;
         border-radius: 8px; min-height: 34px; padding: 0 13px;
@@ -98,8 +98,8 @@
       .switch label:has(:checked) { color: var(--ink); background: var(--surface); box-shadow: 0 1px 3px #1118271a }
       .switch input { position: absolute; width: 1px; opacity: 0 }
       .panel { background: var(--surface); border: 1px solid var(--edge); border-radius: 15px; box-shadow: var(--shadow) }
-      article, #report, #empty { padding: 16px 24px }
-      article + article, #report, .legend, .config + .config { border-top: 1px solid var(--rule) }
+      article, #report, #empty { padding: 16px 0 }
+      #models, article + article, #report, .legend, .config + .config { border-top: 1px solid var(--rule) }
       .namebox { gap: 9px; min-width: 0 }
       .namebox svg { color: var(--muted); width: 18px; height: 18px }
       .name { font-size: 16px; letter-spacing: -.25px; font-weight: 620; overflow-wrap: anywhere }
@@ -112,7 +112,7 @@
       .bars .wait { background-image: repeating-linear-gradient(120deg, transparent 0 3px, #ffffff58 3px 5px) }
       .bars .bad::after { content: ""; position: absolute; inset: 45% 20%; background: var(--surface) }
       .bars i[title]:hover { outline: 2px solid var(--tone); outline-offset: 1px }
-      .legend { gap: 16px; padding: 14px 24px; flex-wrap: wrap; font-size: 12px }
+      .legend { gap: 16px; padding: 14px 0; flex-wrap: wrap; font-size: 12px }
       .legend span::before { content: ""; display: inline-block; margin-right: 6px; width: 8px; height: 8px; border-radius: 2px; background: var(--tone, var(--track)) }
       .legend small { margin-left: auto; font-size: inherit }
       summary { list-style: none; display: flex; align-items: center; gap: 6px }
@@ -132,13 +132,26 @@
       pre { white-space: pre-wrap; max-height: 280px; overflow: auto }
       #rawBox summary { font-size: 13px; color: var(--muted) }
       .settings { margin-top: 20px; padding: 0 24px }
-      .config summary { min-height: 58px; font-weight: 580; font-size: 15px; gap: 10px }
-      .config summary svg { color: var(--muted) }
-      .config summary::after { margin-left: auto; color: var(--muted) }
+      .config > summary:focus-visible { outline-offset: -4px; border-radius: 10px }
+      .config > summary { margin: 0 -10px; padding: 0 10px; min-height: 58px; font-weight: 580; font-size: 15px; gap: 10px }
+      .config > summary svg { color: var(--muted) }
+      .config > summary::after { margin-left: auto; color: var(--muted) }
       dl { display: grid; grid-template-columns: 112px minmax(0,1fr); gap: 10px; align-items: center; padding: 3px 0 22px }
       code, pre { font: 13px/1.6 ui-monospace, Menlo, monospace }
-      button[data-copy] { font-size: 12px; color: var(--accent); padding: 5px 8px; border-radius: 6px }
-      button[data-copy]:hover { background: var(--soft) }
+      @media (min-width: 621px) { dt:has(+ #modelList) { align-self: start; padding-top: 5px } }
+      #modelList { display: grid; justify-items: start; gap: 2px }
+      .copy-value {
+        display: inline-flex; align-items: center; gap: 8px; text-align: left;
+        min-width: 0; max-width: 100%; min-height: 32px; margin-left: -6px; padding: 0 6px; border-radius: 6px;
+      }
+      .copy-value code { min-width: 0; overflow-wrap: anywhere }
+      .copy-value .tag { flex: none }
+      .copy-value svg { width: 15px; height: 15px; color: var(--muted) }
+      .copy-value:is(:hover,:focus-visible) { background: var(--soft) }
+      .copy-value:is(:hover,:focus-visible) svg { color: var(--accent) }
+      .copy-value.copied svg { color: var(--green); stroke-width: 2.4 }
+      #copyStatus { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+      #copyStatus.error { position: static; width: auto; height: auto; clip-path: none; overflow-wrap: anywhere; color: var(--red); padding-bottom: 12px }
       footer { padding: 20px 2px 0; font-size: 12px }
       @media (prefers-reduced-motion: no-preference) {
         button, a { transition: background .16s, color .16s, border-color .16s }
@@ -159,28 +172,26 @@
         #wave { width: 34%; opacity: .46 }
         .signal { width: 30px; height: 30px }
         .signal svg { width: 19px; height: 19px }
-        .section { margin: 24px 0 12px; display: grid; grid-template-columns: auto 1fr; gap: 6px }
-        .section > div:first-child { display: contents }
-        #scope { grid-row: 2; grid-column: 1 / -1 }
         h2 { font-size: 16px }
-        .tools { gap: 7px; justify-self: end }
+        .tools { gap: 7px }
         .switch label { padding: 0 10px }
         .btn, .btn.primary { padding: 0 10px; min-height: 38px }
-        article, #report, #empty { padding: 14px 15px }
+        article, #report, #empty { padding: 14px 0 }
         .namebox, .stats { gap: 7px }
         .stats button svg, .namebox svg { display: none }
         .name, .rate { font-size: 15px }
         .bars { gap: 3px; margin: 10px 0 4px }
         .bars i { border-radius: 2px; height: 18px }
-        .legend { padding: 13px 15px; justify-content: space-between; gap: 4px }
+        .legend { padding: 13px 0; justify-content: space-between; gap: 4px }
         .history summary { min-height: 36px }
         .checkedAt { display: none }
         .history summary, small, .hint, #scope, .muted { font-size: 12px }
         .settings { padding: 0 15px }
-        .config summary { min-height: 54px }
+        .config > summary { min-height: 54px }
         dl { grid-template-columns: 1fr; gap: 4px }
         dt { margin-top: 7px }
-        dd { gap: 4px }
+        .copy-value { min-height: 40px; gap: 6px }
+        .copy-value code { font-size: 12px }
         footer { flex-direction: column-reverse; gap: 8px }
       }
       @media (max-width: 365px) {
@@ -253,6 +264,8 @@
   </head>
   <body>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <symbol id="copyIcon" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></symbol>
+      <symbol id="copiedIcon" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
       <symbol id="play" viewBox="0 0 20 20"><path d="M5 3.6v12.8L16 10Z"/></symbol>
     </svg>
     <header>
@@ -310,43 +323,41 @@
           </div>
         </div>
       </section>
-      <div class="section line">
-        <div>
-          <h2>模型自检</h2>
-          <p id="scope">成功率仅统计本浏览器各模型最近 30 次自检</p>
-        </div>
-        <div class="tools">
-          <div class="switch" role="radiogroup" aria-label="自检方式">
-            <label><input type="radio" name="mode" value="stream" checked>流式</label>
-            <label><input type="radio" name="mode" value="normal">普通</label>
-          </div>
-          <button id="all" class="btn primary" disabled><svg aria-hidden="true"><use href="#play"/></svg><span>全部测试</span></button>
-        </div>
-      </div>
-      <div class="panel">
-        <p id="empty" class="muted">正在获取模型配置…</p>
-        <div id="models"></div>
-        <div id="report" hidden>
-          <div id="timing" role="status"></div>
-          <p id="result"></p>
-          <details id="rawBox" hidden><summary>查看响应</summary><pre id="raw"></pre></details>
-        </div>
-        <div class="legend">
-          <span class="ok">成功</span><span class="wait">降级</span><span class="bad">失败</span><span>无记录</span>
-          <small>较早 → 最新</small>
-        </div>
-      </div>
       <div class="panel settings">
+        <details class="config">
+          <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>模型自检</summary>
+          <div class="line check-tools">
+            <p id="scope">成功率仅统计本浏览器各模型最近 30 次自检</p>
+            <div class="tools">
+              <div class="switch" role="radiogroup" aria-label="自检方式">
+                <label><input type="radio" name="mode" value="stream" checked>流式</label>
+                <label><input type="radio" name="mode" value="normal">普通</label>
+              </div>
+              <button id="all" class="btn primary" disabled><svg aria-hidden="true"><use href="#play"/></svg><span>全部测试</span></button>
+            </div>
+          </div>
+          <p id="empty" class="muted">正在获取模型配置…</p>
+          <div id="models"></div>
+          <div id="report" hidden>
+            <div id="timing" role="status"></div>
+            <p id="result"></p>
+            <details id="rawBox" hidden><summary>查看响应</summary><pre id="raw"></pre></details>
+          </div>
+          <div class="legend">
+            <span class="ok">成功</span><span class="wait">降级</span><span class="bad">失败</span><span>无记录</span>
+            <small>较早 → 最新</small>
+          </div>
+        </details>
         <details class="config">
           <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6 4-4m0 8 4-4M9 7l8 8m-7-7-5 5a4 4 0 0 0 6 6l5-5M5 19l-3 3"/></svg>插件配置</summary>
           <dl>
             <dt>翻译服务</dt><dd>自定义 / OpenAI 兼容</dd>
             <dt>接口地址</dt>
-            <dd><code id="apiBase">—</code><button data-copy="apiBase" aria-label="复制接口地址">复制</button></dd>
-            <dt>默认模型</dt>
-            <dd><code id="model">待确认</code><button data-copy="model" aria-label="复制模型名称" disabled>复制</button></dd>
+            <dd id="apiBase"></dd>
+            <dt>可用模型</dt><dd id="modelList">待确认</dd>
             <dt>API Key</dt><dd id="keyHint">待确认</dd>
           </dl>
+          <p id="copyStatus" role="status"></p>
         </details>
         <details class="config">
           <summary><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h1m-1 9h1"/></svg>运行信息</summary>
@@ -362,6 +373,12 @@
         <a href="https://github.com/bilibili/Index-Translate">上游项目 ↗</a>
       </footer>
     </main>
+    <template id="copyValue">
+      <button class="copy-value" type="button">
+        <code></code><span class="tag" hidden>默认</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#copyIcon"/></svg>
+      </button>
+    </template>
     <template id="row">
       <article>
         <div class="line">
@@ -402,13 +419,12 @@
           path.setAttribute("d", `M0 ${78+i*3} C130 ${88-i*5} 135 ${-52+i*12} 240 ${49+i*3} S370 ${42-i*6} 440 ${23+i*5}`);
           $("wave").append(path);
         }
-        const modelCopy = document.querySelector('[data-copy="model"]');
+        const modelList = $("modelList");
         const result = $("result");
         const timing = $("timing");
         const rows = new Map();
         let checking = false;
         let testing = false;
-        $("apiBase").textContent = apiBase;
 
         let page = 0;
         let pending;
@@ -568,24 +584,38 @@
           $("raw").textContent = typeof data === "string" ? data : JSON.stringify(data, null, 2);
         }
 
-        for (const button of document.querySelectorAll("[data-copy]")) {
-          const label = button.getAttribute("aria-label");
+        function copyValue(value, label, isDefault = false) {
+          const button = $("copyValue").content.firstElementChild.cloneNode(true);
+          const icon = button.querySelector("use");
+          const status = $("copyStatus");
+          button.querySelector("code").textContent = value;
+          button.querySelector(".tag").hidden = !isDefault;
+          button.setAttribute("aria-label", label + (isDefault ? "（默认模型）" : ""));
+          button.title = label;
           let reset;
-          button.addEventListener("click", async () => {
-            try {
-              await navigator.clipboard.writeText($(button.dataset.copy).textContent);
-              button.textContent = "已复制";
-            } catch {
-              button.textContent = "复制失败";
-            }
+          function restoreIcon() {
+            button.classList.remove("copied");
+            icon.setAttribute("href", "#copyIcon");
+          }
+          button.onclick = async () => {
             clearTimeout(reset);
-            button.setAttribute("aria-label", label + "，" + button.textContent);
-            reset = setTimeout(() => {
-              button.textContent = "复制";
-              button.setAttribute("aria-label", label);
-            }, 1200);
-          });
+            restoreIcon();
+            try {
+              await navigator.clipboard.writeText(value);
+              status.classList.remove("error");
+              status.textContent = "已复制 " + value;
+              button.classList.add("copied");
+              icon.setAttribute("href", "#copiedIcon");
+              reset = setTimeout(restoreIcon, 1400);
+            } catch {
+              status.classList.add("error");
+              status.textContent = "复制失败，请手动复制 " + value;
+            }
+          };
+          return button;
         }
+
+        $("apiBase").append(copyValue(apiBase, "复制接口地址"));
 
         const historyKey = "index-translate:checks:v1";
         const labels = { ok: "成功", wait: "降级", bad: "失败" };
@@ -677,6 +707,8 @@
           $("models").replaceChildren();
           rows.clear();
           for (const name of names) {
+            modelList.append(copyValue(name, "复制 " + name, name === model));
+
             const row = $("row").content.firstElementChild.cloneNode(true);
             row.setAttribute("aria-label", name);
             row.querySelector(".name").textContent = shortName(name);
@@ -697,7 +729,7 @@
           lock(true);
           $("refresh").setAttribute("aria-busy", "true");
           $("report").hidden = true;
-          modelCopy.disabled = true;
+          modelList.textContent = "待确认";
           $("modelStatus").textContent = "正在检查模型列表";
           setStatus("", "正在检查代理");
           await checkStatus();
@@ -712,7 +744,7 @@
           rows.clear();
           $("empty").hidden = false;
           $("empty").textContent = reason;
-          for (const key of ["model", "upstream", "endpoints", "authState", "keyHint"]) $(key).textContent = "—";
+          for (const key of ["modelList", "upstream", "endpoints", "authState", "keyHint"]) $(key).textContent = "—";
         }
 
         async function checkStatus() {
@@ -737,9 +769,8 @@
             $("upstream").textContent = data.upstream || "—";
             $("endpoints").textContent = (data.endpoints || []).join("　");
             $("authState").textContent = "无需密钥，开放访问";
-            $("model").textContent = model;
+            modelList.replaceChildren();
             renderModels([...new Set([model, ...(data.fallback_models || [])])], model);
-            modelCopy.disabled = false;
             $("empty").hidden = true;
             lock(false);
           } catch (err) {
