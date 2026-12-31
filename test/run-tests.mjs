@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const SERVER = fileURLToPath(new URL('./local-server.mjs', import.meta.url));
 const MODEL = 'Index-Translate-35B-A3B';
-const DEFAULT_MODEL = 'Index-Translate-9B';
+const FALLBACK_MODEL = 'Index-Translate-9B';
 const messages = [{ role: 'user', content: '请译为英文。\n\n今天天气真好。' }];
 const timeout = () => AbortSignal.timeout(5_000);
 const translation = { choices: [{ message: { role: 'assistant', content: 'Nice weather.' } }] };
@@ -84,7 +84,7 @@ async function listen(server) {
 
 async function startMock(t) {
   let modelReply = (req, res) => res.setHeader('Content-Type', 'application/json')
-    .end(JSON.stringify({ object: 'list', data: [{ id: MODEL }] }));
+    .end(JSON.stringify({ object: 'list', data: [{ id: FALLBACK_MODEL }] }));
   const interactions = new Map();
   const server = http.createServer(async (req, res) => {
     if (req.url === '/v1/models') return modelReply(req, res);
@@ -171,7 +171,7 @@ test('代理状态经重写与原生路径访问，HEAD 无响应体', async () 
     const data = await res.json();
     assert.equal(data.status, 'ok');
     assert.equal(data.upstream, upstream.url);
-    assert.equal(data.usage.model, DEFAULT_MODEL);
+    assert.equal(data.usage.model, MODEL);
   }
   const head = await fetchLocal(proxy.base + '/v1', { method: 'HEAD' });
   assert.equal(head.status, 200);
@@ -183,7 +183,7 @@ test('模型列表从本地上游取得，未标记回退', async () => {
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('access-control-allow-origin'), '*');
   assert.equal(res.headers.get('x-proxy-fallback'), null);
-  assert.equal((await res.json()).data[0].id, MODEL);
+  assert.equal((await res.json()).data[0].id, FALLBACK_MODEL);
 });
 
 for (const [status, body, reason] of [
@@ -206,7 +206,7 @@ for (const [status, body, reason] of [
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('x-proxy-fallback'), reason);
     assert.equal(res.headers.get('cache-control'), 'no-store');
-    assert.equal((await res.json()).data[0].id, DEFAULT_MODEL);
+    assert.equal((await res.json()).data[0].id, MODEL);
     await waitFor(upstreamClosed);
   });
 }
@@ -264,7 +264,7 @@ test('预解析、手动读流、JSON 媒体类型与无 Content-Type 保持翻�
     const data = await res.json();
     assert.equal(data.choices[0].message.content, 'Nice weather.');
     assert.deepEqual(data.echo.body, {
-      messages, model: DEFAULT_MODEL, temperature: 0, chat_template_kwargs: { enable_thinking: false },
+      messages, model: MODEL, temperature: 0, chat_template_kwargs: { enable_thinking: false },
     });
   }
 });
@@ -438,7 +438,7 @@ test('上游连通失败返回 502，代理状态仍可用且 models 可回退',
   assert.equal((await status.json()).status, 'ok');
   const fallback = await fetchLocal(disconnected.base + '/v1/models');
   assert.equal(fallback.headers.get('x-proxy-fallback'), 'upstream_unreachable');
-  assert.equal((await fallback.json()).data[0].id, DEFAULT_MODEL);
+  assert.equal((await fallback.json()).data[0].id, MODEL);
 });
 
 test('分片 SSE 首块增量到达，跨块 UTF-8、同块多事件与 DONE 字节保持原样', async () => {
@@ -535,12 +535,18 @@ test('默认模型可经环境变量配置', { timeout: 10_000 }, async (t) => {
   assert.equal((await res.json()).echo.body.model, 'custom-default');
 });
 
-test('以默认模型发起请求时使用官方推荐的 9B', async () => {
-  assert.equal((await (await fetchLocal(proxy.base + '/v1')).json()).usage.model, DEFAULT_MODEL);
+test('未指定模型时默认使用 35B', async () => {
+  assert.equal((await (await fetchLocal(proxy.base + '/v1')).json()).usage.model, MODEL);
   const res = await post(proxy.base, { messages });
   assert.equal(res.status, 200);
-  assert.equal((await res.json()).echo.body.model, DEFAULT_MODEL);
-  assert.equal(res.headers.get('x-proxy-model'), DEFAULT_MODEL);
+  assert.equal((await res.json()).echo.body.model, MODEL);
+  assert.equal(res.headers.get('x-proxy-model'), MODEL);
+});
+
+test('显式指定 9B 时保留客户端选择', async () => {
+  const res = await post(proxy.base, { model: FALLBACK_MODEL, messages });
+  assert.equal(res.headers.get('x-proxy-model'), FALLBACK_MODEL);
+  assert.equal((await res.json()).echo.body.model, FALLBACK_MODEL);
 });
 
 test('模型名不能安全写入响应头时跳过诊断头，不影响代理响应', async () => {
@@ -566,11 +572,11 @@ test('35B 等待响应头超时后降级 9B，并在冷却期内跳过 35B', { t
     FALLBACK_COOLDOWN_MS: '60000',
   });
 
-  const first = await post(p.base, { model: MODEL, messages });
+  const first = await post(p.base, { messages });
   assert.equal(first.status, 200);
-  assert.equal(first.headers.get('x-proxy-model'), DEFAULT_MODEL);
+  assert.equal(first.headers.get('x-proxy-model'), FALLBACK_MODEL);
   const firstData = await first.json();
-  assert.equal(firstData.echo.body.model, DEFAULT_MODEL);
+  assert.equal(firstData.echo.body.model, FALLBACK_MODEL);
   assert.equal(firstData.echo.body.temperature, 0);
   assert.equal(firstData.echo.body.chat_template_kwargs.enable_thinking, false);
   await waitFor(closed.promise);
@@ -579,7 +585,7 @@ test('35B 等待响应头超时后降级 9B，并在冷却期内跳过 35B', { t
   const startedAt = Date.now();
   const second = await post(p.base, { model: MODEL, messages });
   assert.equal(second.status, 200);
-  assert.equal(second.headers.get('x-proxy-model'), DEFAULT_MODEL);
+  assert.equal(second.headers.get('x-proxy-model'), FALLBACK_MODEL);
   await second.text();
   assert.equal(hits, 1, '冷却期内不应再次请求刚失败的模型');
   assert.ok(Date.now() - startedAt < 1_000, '冷却期内应直接使用 9B，不再等待 35B 超时');
@@ -591,7 +597,7 @@ test('上游 504 在输出前会降级，流式响应的字节与响应头保持
     primaryHits += 1;
     res.writeHead(504, { 'Content-Type': 'text/html' }).end('<html>504</html>');
   });
-  upstream.respond(DEFAULT_MODEL, (req, res) => {
+  upstream.respond(FALLBACK_MODEL, (req, res) => {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'X-Request-Id': 'fallback-request',
@@ -599,26 +605,26 @@ test('上游 504 在输出前会降级，流式响应的字节与响应头保持
   });
   t.after(() => {
     upstream.unrespond(MODEL);
-    upstream.unrespond(DEFAULT_MODEL);
+    upstream.unrespond(FALLBACK_MODEL);
   });
   const p = await startProxy(t, { UPSTREAM_BASE: upstream.url });
 
   const res = await post(p.base, { model: MODEL, messages, stream: true });
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type'), /text\/event-stream/);
-  assert.equal(res.headers.get('x-proxy-model'), DEFAULT_MODEL);
+  assert.equal(res.headers.get('x-proxy-model'), FALLBACK_MODEL);
   assert.equal(res.headers.get('x-request-id'), 'fallback-request');
   assert.deepEqual(Buffer.from(await res.arrayBuffer()), Buffer.concat([firstEvent, doneEvent]));
   assert.equal(primaryHits, 1);
 });
 
 test('降级链会继续尝试 2B，响应头标明实际使用的模型', { timeout: 15_000 }, async (t) => {
-  for (const model of [MODEL, DEFAULT_MODEL]) {
+  for (const model of [MODEL, FALLBACK_MODEL]) {
     upstream.respond(model, (req, res) => res.writeHead(503, { 'Content-Type': 'text/plain' }).end('down'));
   }
   t.after(() => {
     upstream.unrespond(MODEL);
-    upstream.unrespond(DEFAULT_MODEL);
+    upstream.unrespond(FALLBACK_MODEL);
   });
   const p = await startProxy(t, { UPSTREAM_BASE: upstream.url });
 
@@ -649,13 +655,13 @@ test('SSE 已开始输出后不再降级重试', { timeout: 15_000 }, async (t) 
   upstream.respond(MODEL, (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' }).write(firstEvent);
   });
-  upstream.respond(DEFAULT_MODEL, (req, res) => {
+  upstream.respond(FALLBACK_MODEL, (req, res) => {
     fallbackHits += 1;
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' }).end(doneEvent);
   });
   t.after(() => {
     upstream.unrespond(MODEL);
-    upstream.unrespond(DEFAULT_MODEL);
+    upstream.unrespond(FALLBACK_MODEL);
   });
   const p = await startProxy(t, { UPSTREAM_BASE: upstream.url });
 

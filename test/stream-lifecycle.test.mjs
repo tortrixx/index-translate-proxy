@@ -87,7 +87,8 @@ for (const scenario of ['finish', 'deadline']) {
     }));
     const pending = handler(req, res);
     await fetching;
-    t.mock.timers.tick(20_000);
+    // 在首轮连接预算内收到响应头，单独验证整条流的 55 秒时限。
+    t.mock.timers.tick(15_000);
     sendHeaders();
     await new Promise(setImmediate);
     assert.equal(res.headersSent, false);
@@ -102,7 +103,7 @@ for (const scenario of ['finish', 'deadline']) {
     assert.match(res.headers.get('server-timing'), /^proxy_request;dur=\d+\.\d, upstream_headers;dur=\d+\.\d, upstream_first_chunk;dur=\d+\.\d$/);
     t.mock.timers.tick(20_000);
     await deliver(firstEvent);
-    t.mock.timers.tick(14_999);
+    t.mock.timers.tick(19_999);
     await deliver(firstEvent);
     assert.equal(upstreamSignal.aborted, false);
 
