@@ -7,7 +7,7 @@
 set -uo pipefail
 
 DOMAIN="${1:-}"
-if [ -z "$DOMAIN" ]; then
+if [[ ! "$DOMAIN" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]; then
   echo "用法: $0 <域名>"
   echo "例如: $0 api.example.com"
   exit 2

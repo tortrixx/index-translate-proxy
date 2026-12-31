@@ -197,9 +197,11 @@
       #period { min-width: 150px; text-align: center }
       .service { padding: 17px 23px 19px }
       .service + .service { border-top: 1px solid var(--rule) }
-      .service strong { font-size: 15px; letter-spacing: -.15px; font-weight: 600 }
+      .service strong {
+        font-size: 15px; letter-spacing: -.15px; font-weight: 600;
+        color: var(--ink); display: inline-flex; gap: 9px; align-items: center;
+      }
       .service .group { gap: 8px }
-      .service strong { color: var(--ink); display: inline-flex; gap: 9px; align-items: center }
       .service strong::before {
         content: attr(data-mark); color: white; background: var(--tone, var(--muted));
         width: 16px; height: 16px; display: inline-grid; place-items: center;
@@ -454,7 +456,8 @@
           const tip = calendar.querySelector("output");
           input.setAttribute("aria-label", serviceNames[id] + " 每日调用详情");
           input.max = dates.length - 1;
-          input.value = dates.indexOf(today) < 0 ? input.max : dates.indexOf(today);
+          const todayIndex = dates.indexOf(today);
+          input.value = todayIndex < 0 ? input.max : todayIndex;
           let ok = 0, total = 0;
           const bars = dates.map(day => {
             const record = days[day] || {};
@@ -504,27 +507,28 @@
           return row;
         }
 
+        function statusUnavailable(message) {
+          $("timeline").replaceChildren();
+          $("dayKey").hidden = $("paging").hidden = true;
+          $("statusNote").textContent = message;
+          $("statusNote").hidden = false;
+        }
+
         async function loadStatus(next) {
           pending?.abort();
           const controller = new AbortController();
           pending = controller;
           $("older").disabled = $("newer").disabled = true;
-          const note = $("statusNote");
           try {
             const res = await fetch(apiBase + "/status?page=" + next, {
               signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]),
             });
             const data = await res.json();
             if (controller.signal.aborted) return;
-            if (!res.ok || !data.enabled) {
-              if (res.status === 401) note.textContent = "查看系统状态需要密钥。";
-              else if (data.enabled === false) note.textContent = "尚未启用调用统计。启用后将按天记录翻译结果。";
-              else throw new Error();
-              $("timeline").replaceChildren();
-              $("dayKey").hidden = $("paging").hidden = true;
-              note.hidden = false;
-              return;
-            }
+            if (res.status === 401) return statusUnavailable("查看系统状态需要密钥。");
+            if (!res.ok) throw new Error();
+            if (data.enabled === false) return statusUnavailable("尚未启用调用统计。启用后将按天记录翻译结果。");
+            if (data.enabled !== true) throw new Error();
             const { months, today, series } = data;
             const dates = months.flatMap(month => {
               const [year, number] = month.split("-").map(Number);
@@ -536,13 +540,9 @@
             $("period").textContent = label(months[0]) + " – " + label(months[2]);
             page = next;
             $("dayKey").hidden = $("paging").hidden = false;
-            note.hidden = true;
+            $("statusNote").hidden = true;
           } catch {
-            if (controller.signal.aborted) return;
-            note.textContent = "暂时无法读取统计，请刷新重试。";
-            note.hidden = false;
-            $("timeline").replaceChildren();
-            $("dayKey").hidden = $("paging").hidden = true;
+            if (!controller.signal.aborted) statusUnavailable("暂时无法读取统计，请刷新重试。");
           } finally {
             if (!controller.signal.aborted) {
               $("older").disabled = page === 3;
@@ -559,14 +559,8 @@
         }
 
         function setResult(text, isError = false) {
-          if (!isError) {
-            result.textContent = text;
-            return;
-          }
-          const error = document.createElement("span");
-          error.className = "err";
-          error.textContent = text;
-          result.replaceChildren(error);
+          result.classList.toggle("err", isError);
+          result.textContent = text;
         }
 
         function showRaw(data) {
@@ -793,7 +787,7 @@
           let data = [];
           let text = "";
           let complete = false;
-          let finish;
+          let stopped = false;
           let firstChunkAt;
           let firstTextAt;
 
@@ -809,6 +803,7 @@
                 const newline = buffer.startsWith("\r\n", end) ? 2 : 1;
                 buffer = buffer.slice(end + newline);
                 if (line === "" && data.length) {
+                  if (complete) throw new Error("[DONE] 后仍有数据");
                   const payload = data.join("\n");
                   data = [];
                   if (payload === "[DONE]") {
@@ -817,8 +812,12 @@
                   }
                   const event = JSON.parse(payload);
                   if (event.error) throw new Error(event.error.message || "上游返回 SSE 错误");
-                  finish = event.choices?.[0]?.finish_reason ?? finish;
-                  const content = event.choices?.[0]?.delta?.content;
+                  const choice = event.choices?.[0];
+                  if (choice?.finish_reason != null) {
+                    if (choice.finish_reason !== "stop") throw new Error("流式翻译未正常结束");
+                    stopped = true;
+                  }
+                  const content = choice?.delta?.content;
                   if (typeof content !== "string") continue;
                   text += content;
                   if (firstTextAt === undefined && text.trim()) firstTextAt = performance.now() - t0;
@@ -830,7 +829,8 @@
               if (done) break;
             }
             if (!complete) throw new Error("流式响应提前结束，缺少 [DONE]");
-            if (finish !== "stop") throw new Error("流式翻译未正常结束");
+            if (data.length || buffer.trim()) throw new Error("流式响应末尾不完整");
+            if (!stopped) throw new Error("流式翻译未正常结束");
             if (!text.trim()) throw new Error("未收到译文");
             return {
               text,
@@ -852,12 +852,12 @@
           const stream = document.querySelector('input[name="mode"]:checked').value === "stream";
           try {
             const totals = { ok: 0, wait: 0, bad: 0 };
-            for (const name of names) {
+            for (const [index, name] of names.entries()) {
               const row = rows.get(name);
               const failure = row.querySelector(".failure");
               failure.hidden = true;
               row.querySelector("button span").textContent = "测试中";
-              if (names.length > 1) $("all").querySelector("span").textContent = "测试 " + (names.indexOf(name) + 1) + "/" + names.length;
+              if (names.length > 1) $("all").querySelector("span").textContent = "测试 " + (index + 1) + "/" + names.length;
               const item = await selfCheck(stream, name);
               totals[item.kind]++;
               if (item.kind === "bad") {
@@ -916,6 +916,7 @@
             } else {
               const data = await res.json();
               showRaw(data);
+              if (data.error) throw new Error(data.error.message || "上游返回翻译错误");
               if (data.choices?.[0]?.finish_reason !== "stop") throw new Error("翻译未正常结束");
               text = data.choices?.[0]?.message?.content;
               if (typeof text !== "string" || !text.trim()) throw new Error("未收到译文");

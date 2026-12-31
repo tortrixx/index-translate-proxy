@@ -1,3 +1,5 @@
+import { observeTranslation } from '../lib/status.js';
+
 /**
  * 线上验收：对已部署的 Vercel 服务跑真实请求。
  *
@@ -38,7 +40,7 @@ function assertEqual(actual, expected, label) {
 const authHeaders = KEY ? { Authorization: `Bearer ${KEY}` } : {};
 
 function request(url, options) {
-  return fetch(url, { ...options, signal: AbortSignal.timeout(65_000) });
+  return fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(65_000) });
 }
 
 async function chat(body) {
@@ -153,13 +155,13 @@ async function main() {
   await test('非流式翻译：中译英正确返回', async () => {
     const t0 = Date.now();
     const res = await chat(TRANSLATE('技术赋能创作，让交流跨越语言的界限。'));
-    const ms = Date.now() - t0;
     assertEqual(res.status, 200, '状态码');
     assertEqual(res.headers.get('access-control-allow-origin'), '*', 'ACAO');
     const data = await res.json();
+    assert(!data.error && data.choices?.[0]?.finish_reason === 'stop', '翻译未正常结束');
     const content = data?.choices?.[0]?.message?.content?.trim();
     assert(content && content.length > 0, '译文不应为空');
-    return `${ms}ms · "${content}"`;
+    return `${Date.now() - t0}ms · "${content}"`;
   });
 
   await test('SSE 流式：增量返回且以 [DONE] 结束', async () => {
@@ -167,32 +169,15 @@ async function main() {
     assertEqual(res.status, 200, '状态码');
     assert(/text\/event-stream/.test(res.headers.get('content-type') || ''), `content-type 应为 SSE，实际 ${res.headers.get('content-type')}`);
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let text = '';
+    const observer = observeTranslation(true);
     let reads = 0;
-    const stamps = [];
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
+    const start = Date.now();
+    for await (const chunk of res.body) {
       reads++;
-      stamps.push(Date.now());
-      text += decoder.decode(value, { stream: true });
+      observer.push(chunk);
     }
-    const events = text.split(/\r?\n/).filter((l) => l.startsWith('data: '));
-    assertEqual(events.pop(), 'data: [DONE]', 'SSE 结束标记');
-    const assembled = events
-      .map((l) => {
-        try {
-          return JSON.parse(l.slice(6))?.choices?.[0]?.delta?.content || '';
-        } catch {
-          return '';
-        }
-      })
-      .join('');
-    assert(assembled.trim().length > 0, '拼接后的译文不应为空');
-    const span = stamps.length > 1 ? stamps[stamps.length - 1] - stamps[0] : 0;
-    return `${events.length + 1} 事件 / ${reads} 次读取 / 跨度 ${span}ms · "${assembled.trim()}"`;
+    assert(observer.complete(), '流式翻译不完整或包含错误事件');
+    return reads + ' 次读取，响应体耗时 ' + (Date.now() - start) + 'ms';
   });
 
   await test('扩展真实用法：批量 JSON 数组翻译（system prompt + 数组）', async () => {
@@ -213,6 +198,7 @@ async function main() {
     });
     assertEqual(res.status, 200, '状态码');
     const data = await res.json();
+    assert(!data.error && data.choices?.[0]?.finish_reason === 'stop', '翻译未正常结束');
     const content = data?.choices?.[0]?.message?.content?.trim() || '';
     const cleaned = content.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
     const parsed = JSON.parse(cleaned);

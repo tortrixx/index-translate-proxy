@@ -1,0 +1,4 @@
+.home/
+.tools/
+.npm-cache/
+.env*

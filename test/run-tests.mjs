@@ -51,6 +51,7 @@ async function startProxy(t, env) {
   const child = spawn(process.execPath, [SERVER], {
     env: {
       ...process.env,
+      DEFAULT_MODEL: '', FALLBACK_MODELS: undefined, FALLBACK_COOLDOWN_MS: '', UPSTREAM_USER_AGENT: '',
       PORT: '0', STATUS_ENABLED: '0', PROXY_API_KEY: '', UPSTREAM_BASE: '', PREPARE_BODY: '1',
       CONNECT_TIMEOUT_MS: '900', IDLE_TIMEOUT_MS: '700',
       ...env,
@@ -370,6 +371,28 @@ test('可选鉴权兼容 Bearer、X-API-Key、query key；状态接口也遵守�
   }
 });
 
+test('不跟随上游重定向发送翻译正文', async () => {
+  let redirected = false;
+  upstream.respond('redirect', (req, res) => {
+    if (req.url === '/v1/target') {
+      redirected = true;
+      return res.end();
+    }
+    res.writeHead(307, { Location: '/v1/target' }).end();
+  });
+  const res = await post(proxy.base, { model: 'redirect', messages });
+  assert.equal(res.status, 502);
+  assert.equal(redirected, false);
+});
+
+test('其他端点的失败不会让翻译请求跳过默认模型', async (t) => {
+  upstream.respond(MODEL, (req, res) => res.writeHead(req.url === '/v1/responses' ? 503 : 200).end());
+  t.after(() => upstream.unrespond(MODEL));
+  const p = await startProxy(t, { UPSTREAM_BASE: upstream.url });
+  assert.equal((await post(p.base, { model: MODEL }, '/v1/responses')).status, 503);
+  assert.equal((await post(p.base)).headers.get('x-proxy-model'), MODEL);
+});
+
 for (const status of [429, 500, 502, 503, 504]) {
   test(`透传上游 HTTP ${status} 和错误详情`, async () => {
     const error = status === 502 ? 'bad gateway' : JSON.stringify({ error: { message: 'upstream', status } });
@@ -381,6 +404,9 @@ for (const status of [429, 500, 502, 503, 504]) {
     assert.equal(res.status, status);
     assert.equal(res.headers.get('content-type'), type);
     assert.equal(res.headers.get('retry-after'), '7');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.match(res.headers.get('content-security-policy'), /sandbox/);
+    assert.match(res.headers.get('cache-control'), /no-store/);
     assert.equal(res.headers.get('x-request-id'), 'upstream-id');
     assert.equal(await res.text(), error);
   });
@@ -708,6 +734,13 @@ test('北京时间换日，分片 SSE、截断和空译文的计数判定', asyn
   assert.equal(beijingDay(Date.parse('2026-12-31T16:00:00Z')), '2027-01-01');
   const stop = 'data: {"choices":[{"finish_reason":"stop"}]}\r\n\r\n';
   const valid = firstEvent + stop + doneEvent;
+  const oversized = Buffer.from(':' + 'x'.repeat(1_048_576) + '\n\n' + valid);
+  for (const split of [0, 1_048_577]) {
+    const observer = observeTranslation(true);
+    observer.push(oversized.subarray(0, split));
+    observer.push(oversized.subarray(split));
+    assert.equal(observer.complete(), false);
+  }
   for (const [body, expected] of [
     [valid, true], [firstEvent + stop, false], [firstEvent + doneEvent, false],
     [stop + doneEvent, false], [valid.replace('stop', 'length'), false],
