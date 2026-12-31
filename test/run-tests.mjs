@@ -765,6 +765,7 @@ test('北京时间换日，分片 SSE、截断和空译文的计数判定', asyn
 test('真实调用按请求和尝试计数，排除自检，存储异常不影响转发', { timeout: 15_000 }, async (t) => {
   const writes = [];
   let broken = false;
+  let holdWrite;
   const store = http.createServer(async (req, res) => {
     assert.equal(req.url, '/multi-exec');
     assert.equal(req.headers.authorization, 'Bearer local-only');
@@ -778,6 +779,7 @@ test('真实调用按请求和尝试计数，排除自检，存储异常不影�
       return res.end(JSON.stringify([{ result }, { result: [] }, { result: [] }]));
     }
     writes.push(commands);
+    if (holdWrite) await waitFor(holdWrite.promise);
     res.end(JSON.stringify(commands.map(() => ({ result: 1 }))));
   });
   const port = await listen(store);
@@ -816,8 +818,27 @@ test('真实调用按请求和尝试计数，排除自检，存储异常不影�
     headers: { 'X-Proxy-Self-Check': '1' },
   })).text();
   await (await post(p.base, { messages: [] })).text();
-  assert.deepEqual(await (await post(p.base)).json(), data);
+  // 正文可即时读取，但不能在 Redis 确认前结束响应，否则云函数可能提前暂停。
+  holdWrite = deferred();
+  const reader = (await post(p.base)).body.getReader();
+  const bytes = Buffer.from(JSON.stringify(data));
+  const chunks = [];
+  let received = 0;
+  while (received < bytes.length) {
+    const { value } = await reader.read();
+    chunks.push(value);
+    received += value.length;
+  }
+  assert.deepEqual(Buffer.concat(chunks), bytes);
   assert.deepEqual(await nextWrite(), ['api:ok', 'api:ms', 'api:fallback', '35B:fail', '35B:ms', '9B:ok', '9B:ms']);
+  const end = reader.read();
+  try {
+    assert.equal(await Promise.race([end, new Promise(resolve => setTimeout(resolve, 50, 'pending'))]), 'pending');
+  } finally {
+    holdWrite.resolve();
+    holdWrite = undefined;
+  }
+  assert.equal((await end).done, true);
   // 冷却期间跳过的 35B 不应额外记一次失败。
   assert.deepEqual(await (await post(p.base)).json(), data);
   assert.deepEqual(await nextWrite(), ['api:ok', 'api:ms', 'api:fallback', '9B:ok', '9B:ms']);
