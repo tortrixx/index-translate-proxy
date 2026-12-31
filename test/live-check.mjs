@@ -10,6 +10,8 @@ import { observeTranslation } from '../lib/status.js';
  */
 const BASE = (process.env.PROXY_URL || '').replace(/\/+$/, '');
 const KEY = process.env.PROXY_API_KEY || '';
+const DEFAULT_MODEL = process.env.DEFAULT_MODEL?.trim() || 'Index-Translate-35B-A3B';
+let candidates = [DEFAULT_MODEL];
 
 if (!BASE) {
   console.error('请设置 PROXY_URL，例如 PROXY_URL=https://xxx.vercel.app node test/live-check.mjs');
@@ -44,15 +46,18 @@ function request(url, options) {
 }
 
 async function chat(body) {
-  return request(`${BASE}/v1/chat/completions`, {
+  const res = await request(`${BASE}/v1/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Proxy-Self-Check': '1', Origin: 'https://example.com', ...authHeaders },
     body: JSON.stringify(body),
   });
+  assertEqual(res.status, 200, '状态码');
+  const served = res.headers.get('x-proxy-model');
+  assert(candidates.includes(served), `实际模型 ${served} 不在配置中：${candidates.join(', ')}`);
+  return { res, served };
 }
 
 const TRANSLATE = (text) => ({
-  model: 'Index-Translate-35B-A3B',
   messages: [
     { role: 'user', content: `请将以下文本翻译为英语，直接输出翻译结果，不要进行任何解释。\n\n${text}` },
   ],
@@ -76,7 +81,9 @@ async function main() {
     const data = await res.json();
     assertEqual(data.status, 'ok', 'status');
     assertEqual(data.service, 'index-translate-vercel-proxy', 'service');
-    return `region=${res.headers.get('x-vercel-id') || 'n/a'}`;
+    assertEqual(data.usage?.model, DEFAULT_MODEL, '默认模型');
+    candidates = [DEFAULT_MODEL, ...data.fallback_models];
+    return `默认 ${DEFAULT_MODEL} · region=${res.headers.get('x-vercel-id') || 'n/a'}`;
   });
 
   if (KEY) {
@@ -133,7 +140,7 @@ async function main() {
     assertEqual(res.status, 200, '状态码');
     assertEqual(res.headers.get('access-control-allow-origin'), '*', 'ACAO');
     const data = await res.json();
-    assert(data.data.some((m) => m.id === 'Index-Translate-35B-A3B'), '应包含 Index-Translate-35B-A3B');
+    assert(data.data.some((m) => m.id === DEFAULT_MODEL), `应包含 ${DEFAULT_MODEL}`);
     const fallback = res.headers.get('x-proxy-fallback');
     return fallback ? `使用内置回退模型列表 (${fallback})` : data.data.map((m) => m.id).join(', ');
   });
@@ -154,19 +161,17 @@ async function main() {
 
   await test('非流式翻译：中译英正确返回', async () => {
     const t0 = Date.now();
-    const res = await chat(TRANSLATE('技术赋能创作，让交流跨越语言的界限。'));
-    assertEqual(res.status, 200, '状态码');
+    const { res, served } = await chat(TRANSLATE('技术赋能创作，让交流跨越语言的界限。'));
     assertEqual(res.headers.get('access-control-allow-origin'), '*', 'ACAO');
     const data = await res.json();
     assert(!data.error && data.choices?.[0]?.finish_reason === 'stop', '翻译未正常结束');
     const content = data?.choices?.[0]?.message?.content?.trim();
     assert(content && content.length > 0, '译文不应为空');
-    return `${Date.now() - t0}ms · "${content}"`;
+    return `${served} · ${Date.now() - t0}ms · "${content}"`;
   });
 
   await test('SSE 流式：增量返回且以 [DONE] 结束', async () => {
-    const res = await chat({ ...TRANSLATE('今天天气真好，我们去公园散步吧。'), stream: true });
-    assertEqual(res.status, 200, '状态码');
+    const { res, served } = await chat({ ...TRANSLATE('今天天气真好，我们去公园散步吧。'), stream: true });
     assert(/text\/event-stream/.test(res.headers.get('content-type') || ''), `content-type 应为 SSE，实际 ${res.headers.get('content-type')}`);
 
     const observer = observeTranslation(true);
@@ -177,13 +182,13 @@ async function main() {
       observer.push(chunk);
     }
     assert(observer.complete(), '流式翻译不完整或包含错误事件');
-    return reads + ' 次读取，响应体耗时 ' + (Date.now() - start) + 'ms';
+    return served + ' · ' + reads + ' 次读取，响应体耗时 ' + (Date.now() - start) + 'ms';
   });
 
   await test('扩展真实用法：批量 JSON 数组翻译（system prompt + 数组）', async () => {
     const texts = ['登录以继续', '这是一个示例页面', 'https://example.com'];
-    const res = await chat({
-      model: 'Index-Translate-35B-A3B',
+    const { res, served } = await chat({
+      model: DEFAULT_MODEL,
       temperature: 1.0,
       max_tokens: 1024,
       chat_template_kwargs: { enable_thinking: false },
@@ -196,7 +201,6 @@ async function main() {
         { role: 'user', content: JSON.stringify(texts) },
       ],
     });
-    assertEqual(res.status, 200, '状态码');
     const data = await res.json();
     assert(!data.error && data.choices?.[0]?.finish_reason === 'stop', '翻译未正常结束');
     const content = data?.choices?.[0]?.message?.content?.trim() || '';
@@ -204,7 +208,7 @@ async function main() {
     const parsed = JSON.parse(cleaned);
     assert(Array.isArray(parsed), '应返回 JSON 数组');
     assertEqual(parsed.length, texts.length, '数组长度需与输入一致');
-    return JSON.stringify(parsed);
+    return served + ' · ' + JSON.stringify(parsed);
   });
 
   await test('不支持的路径不被转发（404）', async () => {
