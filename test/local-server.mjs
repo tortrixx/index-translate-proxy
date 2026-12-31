@@ -4,6 +4,7 @@ import http from 'node:http';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import health from '../api/v1/index.js';
+import status from '../api/v1/status.js';
 import models from '../api/v1/models.js';
 import chat from '../api/v1/chat/completions.js';
 import completions from '../api/v1/completions.js';
@@ -13,6 +14,7 @@ const { rewrites } = JSON.parse(await readFile(new URL('../vercel.json', import.
 const routes = new Map([
   ['/api/v1', health],
   ['/api/v1/models', models],
+  ['/api/v1/status', status],
   ['/api/v1/chat/completions', chat],
   ['/api/v1/completions', completions],
   ['/api/v1/responses', responses],

@@ -3,210 +3,558 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Index-Translate 转发服务</title>
+    <title>Index-Translate 服务状态</title>
     <meta name="description" content="Index-Translate 免费 API 的 CORS 转发网桥：补齐跨域头、透传 SSE 流式响应。" />
-    <link
-      rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Ctext x='16' y='22' font-size='16' font-family='system-ui,sans-serif' font-weight='700' fill='white' text-anchor='middle'%3E%E8%AF%91%3C/text%3E%3C/svg%3E"
-    />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%234e55e9' d='M0 26 11 5h9L9 26zM13 26 24 5h8L21 26z'/%3E%3C/svg%3E">
     <style>
       :root {
-        color-scheme: light dark;
-        --bg: #f5f6fa;
-        --card: #ffffff;
-        --fg: #16181d;
-        --muted: #6b7280;
-        --line: #e9ebf0;
-        --code-bg: #f3f4f7;
-        --accent: #2563eb;
-        --primary-fg: #fff;
-        --ok-bg: #e6f6ec;
-        --ok-fg: #0f7b3d;
-        --bad-bg: #fdeaea;
-        --bad-fg: #b42318;
-        --wait-bg: #eef2ff;
-        --wait-fg: #3730a3;
-        --shadow: 0 8px 30px rgba(15, 23, 42, 0.07);
+        color-scheme: light;
+        --page: #f8f9fb; --surface: #fff; --ink: #171b26; --muted: #60697a;
+        --edge: #dfe3ea; --rule: #e9ecf1; --track: #e9edf3; --soft: #f2f4f8;
+        --accent: #494bd2; --solid: #20232e; --inverse: #fff;
+        --ok: #07865e; --wait: #b96d07; --bad: #ce3a4b;
+        --green: #056c4e; --amber: #925205; --red: #b82637;
+        --shadow: 0 1px 2px #16294a06, 0 4px 12px #16294a03;
       }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --bg: #0f1115;
-          --card: #171a21;
-          --fg: #e8eaee;
-          --muted: #9aa3b2;
-          --line: #262b35;
-          --code-bg: #21262f;
-          --accent: #7aa2f7;
-          --primary-fg: #111827;
-          --ok-bg: #12301f;
-          --ok-fg: #6ee7a8;
-          --bad-bg: #3a1a1a;
-          --bad-fg: #fca5a5;
-          --wait-bg: #1e2440;
-          --wait-fg: #a5b4fc;
-          --shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
-        }
+      :root.dark {
+        color-scheme: dark;
+        --page: #101115; --surface: #191b21; --ink: #f2f3f8; --muted: #a7afc0;
+        --edge: #333641; --rule: #2a2e38; --track: #30343f; --soft: #262933;
+        --accent: #acaeff; --solid: #f2f3f8; --inverse: #17191f;
+        --ok: #3bc897; --wait: #ecac45; --bad: #f36e78;
+        --green: #64dcb4; --amber: #ffca72; --red: #ff96a1;
       }
-      * { box-sizing: border-box; }
+      * { box-sizing: border-box }
       body {
-        margin: 0;
-        padding: 40px 18px 64px;
-        min-height: 100vh;
-        background: var(--bg);
-        color: var(--fg);
-        font: 15px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-          "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-        display: flex;
-        justify-content: center;
+        margin: 0; background: var(--page); color: var(--ink);
+        font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+        font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
       }
-      .wrap { width: 100%; max-width: 780px; }
-      .card {
-        background: var(--card);
-        border: 1px solid var(--line);
-        border-radius: 16px;
-        padding: 28px 30px;
-        box-shadow: var(--shadow);
+      h1, h2, p, dl, dd, ol { margin: 0 }
+      h1 { font-size: 20px; font-weight: 670; letter-spacing: -.65px }
+      h2 { font-size: 18px; font-weight: 650 }
+      svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none }
+      button, a, summary, label { cursor: pointer; color: inherit; font: inherit; text-decoration: none }
+      button { background: none; border: 0; padding: 0 }
+      button:disabled { cursor: default; opacity: .58 }
+      :focus-visible, label:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: 3px }
+      [hidden] { display: none !important }
+      .line, .group, .tools, .stats, .legend, .btn, dd, .namebox {
+        display: flex; align-items: center; gap: 10px;
       }
-      header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
-      h1 { font-size: 19px; margin: 0; letter-spacing: -0.01em; }
-      .tagline { color: var(--muted); font-size: 13px; margin: 4px 0 0; }
-      .pill {
-        display: inline-flex; align-items: center; gap: 7px;
-        font-size: 12.5px; font-weight: 600;
-        padding: 5px 12px; border-radius: 999px; white-space: nowrap;
+      .line { justify-content: space-between }
+      .line, dd, .namebox { flex-wrap: wrap }
+      .muted, small, .legend, .hint, dt, footer, #timing, #scope { font-size: 13px; color: var(--muted) }
+      header { background: var(--surface); border-bottom: 1px solid var(--rule) }
+      header > div, main { width: min(824px, 92%); margin: auto }
+      header > div { min-height: 72px }
+      .logo { width: 31px; height: 31px; stroke: none; fill: var(--accent) }
+      .title { font-size: 14px; font-weight: 500; color: var(--muted); letter-spacing: normal }
+      .title::before { content: "/"; margin: 0 13px 0 4px; opacity: .45 }
+      nav { color: var(--muted) }
+      nav a.group { font-weight: 550; font-size: 13px; gap: 6px }
+      a:hover, summary:hover, .icon:hover { color: var(--accent) }
+      .icon { display: grid; place-items: center; color: var(--muted); width: 34px; height: 34px; border-radius: 8px }
+      .icon:hover { background: var(--soft) }
+      .icon svg { width: 18px; height: 18px }
+      .dark .moon, :root:not(.dark) .sun { display: none }
+      main { padding: 30px 0 }
+      .ok { color: var(--green); --tone: var(--ok) }
+      .wait { color: var(--amber); --tone: var(--wait) }
+      .bad, .err { color: var(--red); --tone: var(--bad) }
+      #banner {
+        --wash: color-mix(in srgb, var(--tone, var(--muted)) 6%, var(--surface));
+        position: relative; isolation: isolate; overflow: hidden; border-radius: 16px;
+        padding: 26px; background: linear-gradient(100deg, var(--wash), var(--surface) 145%);
+        border: 1px solid color-mix(in srgb, var(--tone, var(--muted)) 18%, var(--surface));
       }
-      .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-      .pill.ok { background: var(--ok-bg); color: var(--ok-fg); }
-      .pill.bad { background: var(--bad-bg); color: var(--bad-fg); }
-      .pill.wait { background: var(--wait-bg); color: var(--wait-fg); }
-      h2 {
-        font-size: 12px; font-weight: 700; letter-spacing: 0.08em;
-        text-transform: uppercase; color: var(--muted);
-        margin: 30px 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--line);
+      #wave { position: absolute; z-index: -1; right: 0; top: 0; width: 52%; height: 100%; stroke: none; fill: var(--tone); pointer-events: none; opacity: .72 }
+      #wave path { fill: none; stroke: var(--tone, var(--muted)); stroke-width: 2; stroke-dasharray: .1 6; opacity: .48 }
+      #wave { mask-image: linear-gradient(90deg, transparent, #000 50%, #0009) }
+      #banner .group { gap: 18px; min-width: 0 }
+      .signal {
+        display: grid; place-items: center; width: 42px; height: 42px; flex: none;
+        background: var(--tone, var(--muted)); color: var(--surface); border-radius: 50%;
+        box-shadow: 0 0 0 6px color-mix(in srgb, var(--tone, var(--muted)) 9%, transparent);
       }
-      dl { display: grid; grid-template-columns: 132px 1fr; gap: 10px 14px; margin: 0; font-size: 14px; }
-      dt { color: var(--muted); }
-      dd { margin: 0; min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-      #endpoints { display: block; overflow-wrap: anywhere; }
-      code {
-        background: var(--code-bg); padding: 2px 7px; border-radius: 6px;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: 12.5px; word-break: break-all;
+      .signal svg { width: 25px; height: 25px; stroke-width: 2.4 }
+      #banner:not(.ok) .tick, #banner.ok .notice { display: none }
+      #status { font-size: 22px; font-weight: 650; letter-spacing: -.4px; color: var(--ink) }
+      #modelStatus { overflow-wrap: anywhere }
+      #refresh { border-radius: 50%; background: var(--surface); box-shadow: 0 0 0 1px var(--edge), var(--shadow); flex: none }
+      .section { margin: 32px 0 15px; gap: 14px }
+      #scope { margin-top: 3px }
+      .btn, .switch label {
+        font-size: 13px; font-weight: 550; justify-content: center; gap: 7px; white-space: nowrap;
+        border-radius: 8px; min-height: 34px; padding: 0 13px;
       }
-      button {
-        font: inherit; font-size: 13px; font-weight: 600;
-        color: var(--fg); background: var(--card);
-        border: 1px solid var(--line); border-radius: 9px;
-        padding: 7px 14px; cursor: pointer; transition: border-color 0.15s, opacity 0.15s;
+      .btn { background: var(--surface); border: 1px solid var(--edge); box-shadow: 0 1px 2px #141c2c09 }
+      .btn svg { width: 14px; height: 14px }
+      .btn:not(:disabled):hover { color: var(--accent); border-color: currentColor }
+      .btn.primary { min-height: 38px; color: var(--inverse); background: var(--solid); border-color: transparent; padding: 0 15px }
+      .btn.primary:not(:disabled):hover { background: var(--accent); color: var(--inverse); border-color: transparent }
+      .switch { display: flex; padding: 3px; border-radius: 10px; background: var(--track) }
+      .switch label { display: grid; align-items: center; min-height: 32px; position: relative; color: var(--muted) }
+      .switch label:has(:checked) { color: var(--ink); background: var(--surface); box-shadow: 0 1px 3px #1118271a }
+      .switch input { position: absolute; width: 1px; opacity: 0 }
+      .panel { background: var(--surface); border: 1px solid var(--edge); border-radius: 15px; box-shadow: var(--shadow) }
+      article, #report, #empty { padding: 16px 24px }
+      article + article, #report, .legend, .config + .config { border-top: 1px solid var(--rule) }
+      .namebox { gap: 9px; min-width: 0 }
+      .namebox svg { color: var(--muted); width: 18px; height: 18px }
+      .name { font-size: 16px; letter-spacing: -.25px; font-weight: 620; overflow-wrap: anywhere }
+      .tag { color: var(--accent); background: color-mix(in srgb,var(--accent) 8%,var(--surface)); font-size: 11px; font-weight: 600; border-radius: 5px; padding: 2px 7px }
+      .stats { margin-left: auto; gap: 12px; white-space: nowrap }
+      .rate { font-size: 16px; font-weight: 620 }
+      .rate.idle { color: var(--muted); font-size: 13px; font-weight: 400 }
+      .bars { display: grid; grid-template-columns: repeat(30, minmax(0,1fr)); gap: 4px; margin: 13px 0 6px }
+      .bars i { height: 17px; border-radius: 3px; background: var(--tone, var(--track)); position: relative }
+      .bars .wait { background-image: repeating-linear-gradient(120deg, transparent 0 3px, #ffffff58 3px 5px) }
+      .bars .bad::after { content: ""; position: absolute; inset: 45% 20%; background: var(--surface) }
+      .bars i[title]:hover { outline: 2px solid var(--tone); outline-offset: 1px }
+      .legend { gap: 16px; padding: 14px 24px; flex-wrap: wrap; font-size: 12px }
+      .legend span::before { content: ""; display: inline-block; margin-right: 6px; width: 8px; height: 8px; border-radius: 2px; background: var(--tone, var(--track)) }
+      .legend small { margin-left: auto; font-size: inherit }
+      summary { list-style: none; display: flex; align-items: center; gap: 6px }
+      summary::-webkit-details-marker { display: none }
+      summary::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin: -3px 3px 0 4px; flex: none }
+      details[open] > summary::after { transform: rotate(225deg); margin-top: 3px }
+      .history summary { min-height: 30px; font-size: 13px; color: var(--muted) }
+      .latest { margin-right: auto; overflow-wrap: anywhere }
+      .history ol { max-height: 210px; overflow: auto; padding: 0; list-style: none }
+      .history li { padding: 9px 0; border-top: 1px solid var(--rule); font-size: 13px; overflow-wrap: anywhere }
+      .hint { min-height: 30px; display: flex; align-items: center }
+      .failure { margin-top: 5px; font-size: 13px; overflow-wrap: anywhere }
+      #report { background: var(--page) }
+      #result, #timing, dd, pre { overflow-wrap: anywhere }
+      #timing strong { display: inline-block; color: var(--ink); margin-bottom: 8px }
+      #result { margin: 6px 0 }
+      pre { white-space: pre-wrap; max-height: 280px; overflow: auto }
+      #rawBox summary { font-size: 13px; color: var(--muted) }
+      .settings { margin-top: 20px; padding: 0 24px }
+      .config summary { min-height: 58px; font-weight: 580; font-size: 15px; gap: 10px }
+      .config summary svg { color: var(--muted) }
+      .config summary::after { margin-left: auto; color: var(--muted) }
+      dl { display: grid; grid-template-columns: 112px minmax(0,1fr); gap: 10px; align-items: center; padding: 3px 0 22px }
+      code, pre { font: 13px/1.6 ui-monospace, Menlo, monospace }
+      button[data-copy] { font-size: 12px; color: var(--accent); padding: 5px 8px; border-radius: 6px }
+      button[data-copy]:hover { background: var(--soft) }
+      footer { padding: 20px 2px 0; font-size: 12px }
+      @media (prefers-reduced-motion: no-preference) {
+        button, a { transition: background .16s, color .16s, border-color .16s }
+        button:active:not(:disabled) { transform: translateY(1px) }
+        [aria-busy="true"] svg { animation: spin 1s linear infinite }
+        @keyframes spin { to { transform: rotate(1turn) } }
       }
-      button:hover:not(:disabled) { border-color: var(--accent); }
-      button:disabled { opacity: 0.5; cursor: default; }
-      button.ghost { padding: 3px 9px; font-size: 12px; font-weight: 500; color: var(--muted); }
-      button.primary { background: var(--accent); border-color: var(--accent); color: var(--primary-fg); }
-      :is(button, summary, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-      .row { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; }
-      .result {
-        margin-top: 14px; border: 1px solid var(--line); border-radius: 11px;
-        padding: 14px 16px; background: var(--code-bg); min-height: 62px;
-        font-size: 14px; white-space: pre-wrap; word-break: break-word;
+      @media (max-width: 620px) {
+        header > div { min-height: 60px }
+        h1 { font-size: 18px; gap: 7px }
+        .logo { width: 26px; height: 26px }
+        .title, nav a span, .legend small { display: none }
+        nav a { width: 34px; height: 38px; justify-content: center }
+        main { padding: 18px 0 }
+        #banner { padding: 19px 16px; flex-wrap: nowrap }
+        #banner .group { gap: 13px }
+        #status { font-size: 18px }
+        #wave { width: 34%; opacity: .46 }
+        .signal { width: 30px; height: 30px }
+        .signal svg { width: 19px; height: 19px }
+        .section { margin: 24px 0 12px; display: grid; grid-template-columns: auto 1fr; gap: 6px }
+        .section > div:first-child { display: contents }
+        #scope { grid-row: 2; grid-column: 1 / -1 }
+        h2 { font-size: 16px }
+        .tools { gap: 7px; justify-self: end }
+        .switch label { padding: 0 10px }
+        .btn, .btn.primary { padding: 0 10px; min-height: 38px }
+        article, #report, #empty { padding: 14px 15px }
+        .namebox, .stats { gap: 7px }
+        .stats button svg, .namebox svg { display: none }
+        .name, .rate { font-size: 15px }
+        .bars { gap: 3px; margin: 10px 0 4px }
+        .bars i { border-radius: 2px; height: 18px }
+        .legend { padding: 13px 15px; justify-content: space-between; gap: 4px }
+        .history summary { min-height: 36px }
+        .checkedAt { display: none }
+        .history summary, small, .hint, #scope, .muted { font-size: 12px }
+        .settings { padding: 0 15px }
+        .config summary { min-height: 54px }
+        dl { grid-template-columns: 1fr; gap: 4px }
+        dt { margin-top: 7px }
+        dd { gap: 4px }
+        footer { flex-direction: column-reverse; gap: 8px }
       }
-      .result .empty { color: var(--muted); font-size: 13px; }
-      .result .err { color: var(--bad-fg); font-size: 13.5px; }
-      .meta { margin-top: 9px; color: var(--muted); font-size: 12.5px; display: flex; gap: 14px; flex-wrap: wrap; }
-      details { margin-top: 12px; font-size: 13px; }
-      summary { cursor: pointer; color: var(--muted); }
-      pre {
-        margin: 10px 0 0; padding: 13px 15px; border-radius: 10px;
-        background: #0f172a; color: #e2e8f0; overflow: auto; max-height: 300px;
-        font-size: 12px; line-height: 1.6;
+      @media (max-width: 365px) {
+        .tag { padding: 2px 4px }
+        .stats, .namebox { gap: 5px }
+        .stats button { padding: 0 7px }
+        .stats .count { font-size: 11px }
+        .primary svg { display: none }
+        .tools { gap: 4px }
+        .stats button { min-width: 44px }
       }
-      footer { margin-top: 18px; color: var(--muted); font-size: 12.5px; line-height: 1.8; }
-      a { color: var(--accent); }
-      .note { margin-top: 26px; }
-      @media (max-width: 560px) {
-        .card { padding: 22px 18px; }
-        dl { grid-template-columns: 1fr; gap: 4px 0; }
-        dt { margin-top: 6px; }
+      .period { gap: 5px; font-size: 14px; color: var(--muted); font-weight: 500 }
+      .period button:disabled { opacity: .35 }
+      #period { min-width: 150px; text-align: center }
+      .service { padding: 17px 23px 19px }
+      .service + .service { border-top: 1px solid var(--rule) }
+      .service strong { font-size: 15px; letter-spacing: -.15px; font-weight: 600 }
+      .service .group { gap: 8px }
+      .service strong { color: var(--ink); display: inline-flex; gap: 9px; align-items: center }
+      .service strong::before {
+        content: attr(data-mark); color: white; background: var(--tone, var(--muted));
+        width: 16px; height: 16px; display: inline-grid; place-items: center;
+        font: 700 12px/1 system-ui; border-radius: 50%;
+      }
+      .service strong[data-mark="–"]::before { color: var(--muted); background: var(--track) }
+      .service .percent { font-weight: 600; color: var(--ink); font-size: 15px }
+      .service .muted { font-size: 12px }
+      .calendar { position: relative; display: flex; gap: 3px; margin-top: 10px; height: 25px }
+      .calendar i { background: var(--tone, var(--track)); flex: 1; border-radius: 3px }
+      .service .partial, .legend .partial { --tone: #dc960b }
+      .service .poor, .legend .poor { --tone: #ea6518 }
+      .calendar .future { background: transparent; box-shadow: inset 0 0 0 1px var(--track) }
+      .calendar input { appearance: none; position: absolute; inset: -6px 0; margin: 0; width: 100%; height: 37px; cursor: crosshair; opacity: 0; touch-action: pan-y }
+      .calendar input::-webkit-slider-thumb { appearance: none; width: 1px; height: 30px }
+      .calendar input::-moz-range-thumb { width: 1px; height: 30px; border: none }
+      .calendar:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px }
+      .calendar i.active { outline: 2px solid var(--ink); outline-offset: 1px }
+      .calendar output {
+        position: absolute; bottom: calc(100% + 10px); z-index: 2; pointer-events: none;
+        left: clamp(128px, var(--x), 100% - 128px); transform: translateX(-50%);
+        background: var(--solid); color: var(--inverse); box-shadow: 0 6px 24px #0002;
+        padding: 11px 14px; font-size: 12px; line-height: 1.8; border-radius: 10px;
+        white-space: pre-line; width: 252px;
+      }
+      #statusNote { padding: 17px 23px }
+      .system-head { margin-bottom: 12px }
+      .system-head small { display: block; margin-top: 3px }
+      @media (max-width:620px) {
+        .system-head { display: flex; gap: 0; margin: 20px 0 12px }
+        .system-head > div:first-child { display: contents }
+        .system-head small { order: 3; width: 100% }
+        .period { gap: 0; font-size: 13px }
+        #period { min-width: 128px }
+        .service { padding: 14px 15px 16px }
+        .service strong, .service .percent { font-size: 14px }
+        .calendar { gap: 1px; height: 26px }
+        .calendar i { border-radius: 1.5px }
+        .service .group { gap: 5px }
+        .service .muted { font-size: 11px }
+        .calendar output { width: min(252px,100%) }
+        #statusNote { padding: 15px }
       }
     </style>
+    <script>
+      const preference = matchMedia("(prefers-color-scheme: dark)");
+      document.documentElement.classList.toggle("dark", preference.matches);
+    </script>
   </head>
   <body>
-    <div class="wrap">
-      <main class="card">
-        <header>
-          <div>
-            <h1>Index-Translate 转发服务</h1>
-            <p class="tagline">Vercel Serverless 网桥 · 补齐 CORS · 透传 SSE 流式</p>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <symbol id="play" viewBox="0 0 20 20"><path d="M5 3.6v12.8L16 10Z"/></symbol>
+    </svg>
+    <header>
+      <div class="line">
+        <h1 class="group">
+          <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M0 26 11 5h9L9 26Z"/><path d="M13 26 24 5h8L21 26Z" opacity=".7"/></svg>
+          Index-Translate<span class="title">服务状态</span>
+        </h1>
+        <nav class="group">
+          <a class="group" href="https://github.com/tortrixx/index-translate-proxy" aria-label="GitHub 项目仓库">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-5 1-4-2-6-2m12 5v-3.5c0-1.1-.2-1.8-1-2.5 3.3-.4 6.7-1.6 6.7-7a5 5 0 0 0-1.4-3.4A5 5 0 0 0 19 2s-1-.3-3.8 1.4a13 13 0 0 0-6.4 0C6 1.7 5 2 5 2a5 5 0 0 0-.3 3.6A5 5 0 0 0 3.3 9c0 5.4 3.4 6.6 6.7 7-.8.7-1 1.4-1 2.5V22"/></svg>
+            <span>GitHub</span>
+          </a>
+          <button class="icon" id="theme" aria-label="深色模式">
+            <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg>
+            <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+          </button>
+        </nav>
+      </div>
+    </header>
+    <main>
+      <div id="banner" class="line">
+        <svg id="wave" viewBox="0 0 420 106" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div class="group">
+          <div class="signal">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="tick" d="m5 12 5 5 9-10"/><path class="notice" d="M12 6v7m0 5h.01"/></svg>
           </div>
-          <span id="status" class="pill wait" role="status" aria-live="polite">检测中…</span>
-        </header>
-
-        <h2>插件配置</h2>
-        <dl>
-          <dt>翻译服务</dt>
-          <dd>自定义 / OpenAI 兼容</dd>
-
-          <dt>接口地址 API URL</dt>
-          <dd>
-            <code id="apiBase">—</code>
-            <button class="ghost" data-copy="apiBase" aria-label="复制接口地址" type="button">复制</button>
-          </dd>
-
-          <dt>模型 Model</dt>
-          <dd>
-            <code id="model">Index-Translate-35B-A3B</code>
-            <button class="ghost" data-copy="model" aria-label="复制模型名称" type="button">复制</button>
-          </dd>
-
-          <dt>API Key</dt>
-          <dd><code id="keyHint">任意填写（如 index）</code></dd>
-        </dl>
-
-        <h2>链路自检</h2>
-        <div class="row">
-          <button id="run" class="primary" type="button">翻译自检</button>
-          <button id="runStream" type="button">流式自检</button>
-          <span id="timing" class="meta" role="status"></span>
+          <div role="status">
+            <div id="status">正在检查代理</div>
+            <small id="modelStatus">等待模型列表</small>
+          </div>
         </div>
-        <div id="result" class="result"><span class="empty">点击上面的按钮，会用真实请求走一遍完整链路。</span></div>
-        <details id="rawBox" hidden>
-          <summary>查看原始响应</summary>
-          <pre id="raw"></pre>
+        <button class="icon" id="refresh" aria-label="刷新代理和模型列表" title="刷新状态">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v5h-5M4 19v-5h5M4.5 9A8 8 0 0 1 20 10M4 14a8 8 0 0 0 15.5 1"/></svg>
+        </button>
+      </div>
+      <section aria-labelledby="systemTitle">
+        <div class="section line system-head">
+          <div>
+            <h2 id="systemTitle">系统状态</h2>
+            <small>实际翻译请求 · 北京时间 · 不含页面自检</small>
+          </div>
+          <div class="group period" id="paging" hidden>
+            <button class="icon" id="older" aria-label="前三个月"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg></button>
+            <span id="period" aria-live="polite"></span>
+            <button class="icon" id="newer" aria-label="后三个月"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></button>
+          </div>
+        </div>
+        <div class="panel">
+          <div id="statusNote" class="muted" role="status">正在读取调用记录…</div>
+          <div id="timeline"></div>
+          <div class="legend" id="dayKey" hidden>
+            <span class="ok">正常</span><span class="partial">部分异常</span><span class="poor">严重异常</span><span class="bad">失败</span><span>无数据</span>
+            <small>每格一天 · 选择日期查看详情</small>
+          </div>
+        </div>
+      </section>
+      <div class="section line">
+        <div>
+          <h2>模型自检</h2>
+          <p id="scope">成功率仅统计本浏览器各模型最近 30 次自检</p>
+        </div>
+        <div class="tools">
+          <div class="switch" role="radiogroup" aria-label="自检方式">
+            <label><input type="radio" name="mode" value="stream" checked>流式</label>
+            <label><input type="radio" name="mode" value="normal">普通</label>
+          </div>
+          <button id="all" class="btn primary" disabled><svg aria-hidden="true"><use href="#play"/></svg><span>全部测试</span></button>
+        </div>
+      </div>
+      <div class="panel">
+        <p id="empty" class="muted">正在获取模型配置…</p>
+        <div id="models"></div>
+        <div id="report" hidden>
+          <div id="timing" role="status"></div>
+          <p id="result"></p>
+          <details id="rawBox" hidden><summary>查看响应</summary><pre id="raw"></pre></details>
+        </div>
+        <div class="legend">
+          <span class="ok">成功</span><span class="wait">降级</span><span class="bad">失败</span><span>无记录</span>
+          <small>较早 → 最新</small>
+        </div>
+      </div>
+      <div class="panel settings">
+        <details class="config">
+          <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6 4-4m0 8 4-4M9 7l8 8m-7-7-5 5a4 4 0 0 0 6 6l5-5M5 19l-3 3"/></svg>插件配置</summary>
+          <dl>
+            <dt>翻译服务</dt><dd>自定义 / OpenAI 兼容</dd>
+            <dt>接口地址</dt>
+            <dd><code id="apiBase">—</code><button data-copy="apiBase" aria-label="复制接口地址">复制</button></dd>
+            <dt>默认模型</dt>
+            <dd><code id="model">待确认</code><button data-copy="model" aria-label="复制模型名称" disabled>复制</button></dd>
+            <dt>API Key</dt><dd id="keyHint">待确认</dd>
+          </dl>
         </details>
-
-        <h2>运行信息</h2>
-        <dl>
-          <dt>上游地址</dt>
-          <dd><code id="upstream">—</code></dd>
-          <dt>鉴权</dt>
-          <dd id="authState">—</dd>
-          <dt>上游模型列表</dt>
-          <dd id="modelStatus" role="status">检测中…</dd>
-          <dt>代理端点</dt>
-          <dd id="endpoints">—</dd>
-        </dl>
-
-        <footer class="note">
-          本服务不记录、不转发任何密钥。部署方式与自定义域名配置见
-          <a href="https://github.com/tortrixx/index-translate-proxy" target="_blank" rel="noopener">项目仓库</a>，
-          模型与上游 API 来自
-          <a href="https://github.com/bilibili/Index-Translate" target="_blank" rel="noopener">bilibili/Index-Translate</a>。
-        </footer>
-      </main>
-    </div>
-
+        <details class="config">
+          <summary><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h1m-1 9h1"/></svg>运行信息</summary>
+          <dl>
+            <dt>上游地址</dt><dd id="upstream">—</dd>
+            <dt>鉴权</dt><dd id="authState">—</dd>
+            <dt>代理端点</dt><dd id="endpoints">—</dd>
+          </dl>
+        </details>
+      </div>
+      <footer class="line">
+        <span>降级表示其他模型完成了翻译，不计入原模型成功次数。</span>
+        <a href="https://github.com/bilibili/Index-Translate">上游项目 ↗</a>
+      </footer>
+    </main>
+    <template id="row">
+      <article>
+        <div class="line">
+          <div class="namebox">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></svg>
+            <strong class="name"></strong><span class="tag" hidden>默认</span>
+          </div>
+          <div class="stats">
+            <span class="count muted" title="成功次数 / 自检次数"></span><span class="rate"></span>
+            <button class="btn"><svg aria-hidden="true"><use href="#play"/></svg><span>测试</span></button>
+          </div>
+        </div>
+        <div class="bars" aria-hidden="true"></div>
+        <div class="hint">尚无记录，点击测试发送翻译请求</div>
+        <details class="history" hidden>
+          <summary><span class="latest"></span><span class="checkedAt"></span><span>历史</span></summary>
+          <ol tabindex="0"></ol>
+        </details>
+        <p class="failure err" hidden></p>
+      </article>
+    </template>
     <script>
       (() => {
         const $ = (id) => document.getElementById(id);
         const apiBase = location.origin + "/v1";
-        let model = $("model").textContent;
+        const theme = $("theme");
+        function applyTheme(dark) {
+          document.documentElement.classList.toggle("dark", dark);
+          theme.setAttribute("aria-pressed", String(dark));
+        }
+        applyTheme(preference.matches);
+        preference.onchange = event => applyTheme(event.matches);
+        theme.onclick = () => applyTheme(!document.documentElement.classList.contains("dark"));
+
+        // 纯装饰点阵，不表示采样数据。
+        for (let i = 0; i < 14; i++) {
+          const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          path.setAttribute("d", `M0 ${78+i*3} C130 ${88-i*5} 135 ${-52+i*12} 240 ${49+i*3} S370 ${42-i*6} 440 ${23+i*5}`);
+          $("wave").append(path);
+        }
+        const modelCopy = document.querySelector('[data-copy="model"]');
         const result = $("result");
         const timing = $("timing");
-        const buttons = [$("run"), $("runStream")];
+        const rows = new Map();
+        let checking = false;
+        let testing = false;
         $("apiBase").textContent = apiBase;
 
+        let page = 0;
+        let pending;
+        const serviceNames = { api: "翻译 API", "35B": "35B-A3B", "9B": "9B", "2B": "2B" };
+
+        // 分母只包含已经得出结果的请求。不把不足 100% 的比率四舍五入为 100%。
+        function percent(ok, total) {
+          if (!total) return "—";
+          if (ok === total) return "100%";
+          if (!ok) return "0%";
+          const value = (100 * ok / total).toFixed(2);
+          return value === "100.00" ? ">99.99%" : value === "0.00" ? "<0.01%" : value + "%";
+        }
+
+        function dailyState({ ok = 0, fail = 0 }) {
+          if (!(ok + fail)) return "";
+          if (!fail) return "ok";
+          if (!ok) return "bad";
+          return ok / (ok + fail) >= .95 ? "partial" : "poor";
+        }
+
+        function dayDetails(day, today, record, id) {
+          if (day > today) return day + "　尚未到来";
+          const { ok = 0, fail = 0, ms = 0, cancel = 0, fallback = 0 } = record;
+          const n = ok + fail;
+          if (!n && !cancel) return day + "　暂无记录";
+          const lines = [
+            day + "　" + serviceNames[id] + "　" + percent(ok, n),
+            "成功 " + ok + "　失败 " + fail + "　取消 " + cancel,
+            "调用 " + (n + cancel) + " 次" + (n ? "　平均 " + Math.round(ms / n) + " ms" : ""),
+          ];
+          if (id === "api" && fallback) lines.push("其中 " + fallback + " 次由备用模型完成");
+          return lines.join("\n");
+        }
+
+        function serviceRow({ id, days }, dates, today) {
+          const row = document.createElement("div");
+          row.className = "service";
+          row.innerHTML = '<div class="line"><strong></strong><div class="group"><span class="muted"></span><span class="percent"></span></div></div>' +
+            '<div class="calendar"><input type="range" min="0"><output hidden></output></div>';
+          const name = row.querySelector("strong");
+          name.textContent = serviceNames[id];
+          const calendar = row.querySelector(".calendar");
+          const input = calendar.querySelector("input");
+          const tip = calendar.querySelector("output");
+          input.setAttribute("aria-label", serviceNames[id] + " 每日调用详情");
+          input.max = dates.length - 1;
+          input.value = dates.indexOf(today) < 0 ? input.max : dates.indexOf(today);
+          let ok = 0, total = 0;
+          const bars = dates.map(day => {
+            const record = days[day] || {};
+            const bar = document.createElement("i");
+            bar.className = day > today ? "future" : dailyState(record);
+            calendar.append(bar);
+            ok += record.ok || 0;
+            total += (record.ok || 0) + (record.fail || 0);
+            return bar;
+          });
+          const overall = dailyState({ ok, fail: total - ok });
+          name.dataset.mark = !overall ? "–" : overall === "ok" ? "✓" : overall === "bad" ? "×" : "!";
+          name.className = overall;
+          name.title = total ? "所选时段成功率 " + percent(ok, total) : "所选时段暂无有效调用";
+          row.querySelector(".muted").textContent = total ? ok + "/" + total + " 次成功" : "暂无有效调用";
+          row.querySelector(".percent").textContent = percent(ok, total);
+          function hide() {
+            tip.hidden = true;
+            calendar.querySelector(".active")?.classList.remove("active");
+          }
+          function select(index) {
+            hide();
+            const date = dates[index];
+            input.value = index;
+            bars[index].classList.add("active");
+            tip.style.setProperty("--x", (index + .5) * 100 / dates.length + "%");
+            tip.textContent = dayDetails(date, today, days[date] || {}, id);
+            input.setAttribute("aria-valuetext", tip.textContent);
+            tip.hidden = false;
+          }
+          function point(event) {
+            const rect = calendar.getBoundingClientRect();
+            const index = Math.floor((event.clientX - rect.left) / rect.width * dates.length);
+            select(Math.min(dates.length - 1, Math.max(0, index)));
+          }
+          input.onpointermove = input.onpointerdown = point;
+          input.onpointerup = event => {
+            if (event.pointerType === "touch") {
+              input.focus({ preventScroll: true });
+              point(event);
+            }
+          };
+          input.onpointerleave = event => { if (event.pointerType === "mouse") hide(); };
+          input.onfocus = input.oninput = () => select(input.valueAsNumber);
+          input.onblur = hide;
+          input.onkeydown = event => { if (event.key === "Escape") hide(); };
+          return row;
+        }
+
+        async function loadStatus(next) {
+          pending?.abort();
+          const controller = new AbortController();
+          pending = controller;
+          $("older").disabled = $("newer").disabled = true;
+          const note = $("statusNote");
+          try {
+            const res = await fetch(apiBase + "/status?page=" + next, {
+              signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]),
+            });
+            const data = await res.json();
+            if (controller.signal.aborted) return;
+            if (!res.ok || !data.enabled) {
+              if (res.status === 401) note.textContent = "查看系统状态需要密钥。";
+              else if (data.enabled === false) note.textContent = "尚未启用调用统计。启用后将按天记录翻译结果。";
+              else throw new Error();
+              $("timeline").replaceChildren();
+              $("dayKey").hidden = $("paging").hidden = true;
+              note.hidden = false;
+              return;
+            }
+            const { months, today, series } = data;
+            const dates = months.flatMap(month => {
+              const [year, number] = month.split("-").map(Number);
+              const size = new Date(Date.UTC(year, number, 0)).getUTCDate();
+              return Array.from({ length: size }, (_, i) => month + "-" + String(i + 1).padStart(2, "0"));
+            });
+            const label = month => month.replace("-", "年") + "月";
+            $("timeline").replaceChildren(...series.map(row => serviceRow(row, dates, today)));
+            $("period").textContent = label(months[0]) + " – " + label(months[2]);
+            page = next;
+            $("dayKey").hidden = $("paging").hidden = false;
+            note.hidden = true;
+          } catch {
+            if (controller.signal.aborted) return;
+            note.textContent = "暂时无法读取统计，请刷新重试。";
+            note.hidden = false;
+            $("timeline").replaceChildren();
+            $("dayKey").hidden = $("paging").hidden = true;
+          } finally {
+            if (!controller.signal.aborted) {
+              $("older").disabled = page === 3;
+              $("newer").disabled = page === 0;
+            }
+          }
+        }
+        $("older").onclick = () => loadStatus(page + 1);
+        $("newer").onclick = () => loadStatus(page - 1);
+
         function setStatus(kind, text) {
-          $("status").className = "pill " + kind;
+          $("banner").className = "line " + kind;
           $("status").textContent = text;
         }
 
@@ -245,11 +593,140 @@
           });
         }
 
+        const historyKey = "index-translate:checks:v1";
+        const labels = { ok: "成功", wait: "降级", bad: "失败" };
+        const shortName = name => name.replace(/^Index-Translate-/, "");
+        const records = Object.create(null);
+        let memoryOnly = false;
+        function loadHistory() {
+          if (memoryOnly) return;
+          try {
+            const saved = JSON.parse(localStorage.getItem(historyKey));
+            for (const [name, items] of Object.entries(saved || {})) {
+              if (Array.isArray(items)) records[name] = items.filter(item =>
+                item && Object.hasOwn(labels, item.kind) && Number.isFinite(item.ms) &&
+                Number.isFinite(item.at) && (item.kind !== "wait" || typeof item.served === "string")
+              ).slice(-30);
+            }
+          } catch { /* 存储不可用时仍可运行自检。 */ }
+        }
+        loadHistory();
+
+        function record(name, item) {
+          loadHistory();
+          records[name] = [...(records[name] || []), item].slice(-30);
+          if (memoryOnly) return;
+          try {
+            localStorage.setItem(historyKey, JSON.stringify(records));
+          } catch {
+            memoryOnly = true;
+            $("scope").textContent = "浏览器存储不可用，仅保留本页最近 30 次自检";
+          }
+        }
+
+        function paint(row, name) {
+          const list = records[name] || [];
+          const last = list.at(-1);
+          const successes = list.filter(item => item.kind === "ok").length;
+          const rate = row.querySelector(".rate");
+          rate.classList.toggle("idle", !last);
+          rate.textContent = last ? (successes / list.length * 100).toFixed(1).replace(/\.0$/, "") + "%" : "未测试";
+          row.querySelector(".count").textContent = last ? successes + "/" + list.length + " 次" : "";
+          row.querySelector(".hint").hidden = !!last;
+          row.querySelector(".history").hidden = !last;
+          if (last) {
+            const mean = Math.round(list.reduce((sum, item) => sum + item.ms, 0) / list.length);
+            const state = document.createElement("span");
+            state.className = last.kind;
+            state.textContent = "上次" + outcome(last);
+            row.querySelector(".checkedAt").textContent = when(last) + "　";
+            row.querySelector(".latest").replaceChildren(state, " · " + last.ms + " ms　平均 " + mean + " ms");
+            const history = row.querySelector("ol");
+            history.setAttribute("aria-label", shortName(name) + " 自检历史");
+            history.replaceChildren();
+            for (const item of list.slice().reverse()) {
+              const li = document.createElement("li");
+              li.textContent = describe(item);
+              history.append(li);
+            }
+          }
+          const bars = row.querySelector(".bars");
+          bars.replaceChildren();
+          for (let i = list.length - 30; i < list.length; i++) {
+            const bar = document.createElement("i");
+            if (i >= 0) {
+              bar.className = list[i].kind;
+              bar.title = describe(list[i]);
+            }
+            bars.append(bar);
+          }
+        }
+
+        function outcome(item) {
+          return item.kind === "wait" ? "降级至 " + shortName(item.served) : labels[item.kind];
+        }
+
+        function when(item) {
+          return new Date(item.at).toLocaleString("zh-CN", {month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit"});
+        }
+
+        function describe(item) {
+          return [when(item), item.stream ? "流式" : "普通", outcome(item), item.ms + " ms"].join(" · ");
+        }
+
+        function lock(busy) {
+          for (const button of document.querySelectorAll(".tools input, #all, article button")) button.disabled = busy;
+          $("refresh").disabled = checking || busy;
+        }
+
+        function renderModels(names, model) {
+          $("models").replaceChildren();
+          rows.clear();
+          for (const name of names) {
+            const row = $("row").content.firstElementChild.cloneNode(true);
+            row.setAttribute("aria-label", name);
+            row.querySelector(".name").textContent = shortName(name);
+            row.querySelector(".tag").hidden = name !== model;
+            const button = row.querySelector("button");
+            button.setAttribute("aria-label", "测试 " + name);
+            button.onclick = () => run([name]);
+            rows.set(name, row);
+            $("models").append(row);
+            paint(row, name);
+          }
+          $("all").onclick = () => run(names);
+        }
+
+        async function refresh() {
+          checking = true;
+          void loadStatus(page);
+          lock(true);
+          $("refresh").setAttribute("aria-busy", "true");
+          $("report").hidden = true;
+          modelCopy.disabled = true;
+          $("modelStatus").textContent = "正在检查模型列表";
+          setStatus("", "正在检查代理");
+          await checkStatus();
+          checking = false;
+          $("refresh").disabled = testing;
+          $("refresh").removeAttribute("aria-busy");
+          $("modelStatus").textContent += " · " + new Date().toLocaleTimeString("zh-CN");
+        }
+
+        function unavailable(reason) {
+          $("models").replaceChildren();
+          rows.clear();
+          $("empty").hidden = false;
+          $("empty").textContent = reason;
+          for (const key of ["model", "upstream", "endpoints", "authState", "keyHint"]) $(key).textContent = "—";
+        }
+
         async function checkStatus() {
           try {
             const res = await fetch(apiBase, { signal: AbortSignal.timeout(5000) });
             const data = await res.json();
             if (res.status === 401 && data.error?.code === "invalid_api_key") {
+              unavailable("此代理需要密钥，请在插件中配置后测试。");
               setStatus("wait", "代理在线 · 需要密钥");
               $("authState").textContent = "需要 API Key（PROXY_API_KEY）";
               $("keyHint").textContent = "填 PROXY_API_KEY 设置的值";
@@ -259,18 +736,22 @@
             if (!res.ok || data.status !== "ok" || data.service !== "index-translate-vercel-proxy") {
               throw new Error("HTTP " + res.status + "，代理状态响应异常");
             }
-            setStatus("ok", "代理在线");
+            const model = data.usage?.model;
+            if (typeof model !== "string" || !model.trim()) throw new Error("无法确认默认模型");
+            setStatus("ok", "代理服务在线");
+            $("keyHint").textContent = "任意填写（如 index）";
             $("upstream").textContent = data.upstream || "—";
             $("endpoints").textContent = (data.endpoints || []).join("　");
             $("authState").textContent = "无需密钥，开放访问";
-            if (data.usage?.model) {
-              model = data.usage.model;
-              $("model").textContent = model;
-            }
+            $("model").textContent = model;
+            renderModels([...new Set([model, ...(data.fallback_models || [])])], model);
+            modelCopy.disabled = false;
+            $("empty").hidden = true;
+            lock(false);
           } catch (err) {
+            unavailable("暂时无法自检，请刷新代理状态后重试。");
             setStatus("bad", "代理状态异常");
-            $("modelStatus").textContent = "未检查";
-            setResult("无法读取代理状态 · " + err.message, true);
+            $("modelStatus").textContent = err.message;
             return;
           }
 
@@ -281,13 +762,15 @@
               throw new Error("HTTP " + res.status + "，模型列表响应异常");
             }
             const fallback = res.headers.get("x-proxy-fallback");
+            if (fallback) setStatus("wait", "代理在线 · 模型列表回退");
             $("modelStatus").textContent = fallback ? "使用内置回退列表 · " + fallback : "上游模型列表可用";
           } catch (err) {
+            setStatus("wait", "代理在线 · 模型列表异常");
             $("modelStatus").textContent = "无法读取模型列表 · " + err.message;
           }
         }
 
-        function buildBody(stream) {
+        function buildBody(stream, model) {
           return JSON.stringify({
             model,
             messages: [{
@@ -310,6 +793,7 @@
           let data = [];
           let text = "";
           let complete = false;
+          let finish;
           let firstChunkAt;
           let firstTextAt;
 
@@ -333,8 +817,9 @@
                   }
                   const event = JSON.parse(payload);
                   if (event.error) throw new Error(event.error.message || "上游返回 SSE 错误");
+                  finish = event.choices?.[0]?.finish_reason ?? finish;
                   const content = event.choices?.[0]?.delta?.content;
-                  if (!content) continue;
+                  if (typeof content !== "string") continue;
                   text += content;
                   if (firstTextAt === undefined && text.trim()) firstTextAt = performance.now() - t0;
                   setResult(text);
@@ -345,6 +830,7 @@
               if (done) break;
             }
             if (!complete) throw new Error("流式响应提前结束，缺少 [DONE]");
+            if (finish !== "stop") throw new Error("流式翻译未正常结束");
             if (!text.trim()) throw new Error("未收到译文");
             return {
               text,
@@ -359,19 +845,56 @@
           }
         }
 
-        async function selfCheck(stream) {
-          for (const button of buttons) button.disabled = true;
+        async function run(names) {
+          testing = true;
+          lock(true);
+          $("report").hidden = false;
+          const stream = document.querySelector('input[name="mode"]:checked').value === "stream";
+          try {
+            const totals = { ok: 0, wait: 0, bad: 0 };
+            for (const name of names) {
+              const row = rows.get(name);
+              const failure = row.querySelector(".failure");
+              failure.hidden = true;
+              row.querySelector("button span").textContent = "测试中";
+              if (names.length > 1) $("all").querySelector("span").textContent = "测试 " + (names.indexOf(name) + 1) + "/" + names.length;
+              const item = await selfCheck(stream, name);
+              totals[item.kind]++;
+              if (item.kind === "bad") {
+                failure.textContent = result.textContent;
+                failure.hidden = false;
+              }
+              record(name, item);
+              paint(row, name);
+              row.querySelector("button span").textContent = "测试";
+            }
+            if (names.length > 1) {
+              const summary = document.createElement("strong");
+              summary.textContent = "本轮成功 " + totals.ok + " · 降级 " + totals.wait + " · 失败 " + totals.bad;
+              timing.prepend(summary, document.createElement("br"));
+            }
+          } finally {
+            $("all").querySelector("span").textContent = "全部测试";
+            testing = false;
+            lock(false);
+          }
+        }
+
+        async function selfCheck(stream, model) {
+          let kind = "bad";
+          let served;
+          let ms;
           $("rawBox").hidden = true;
           $("rawBox").open = false;
           $("raw").textContent = "";
-          timing.textContent = "请求中…";
+          timing.textContent = shortName(model) + " 请求中…";
           setResult("");
           const t0 = performance.now();
           try {
             const res = await fetch(apiBase + "/chat/completions", {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: buildBody(stream),
+              headers: { "Content-Type": "application/json", "X-Proxy-Self-Check": "1" },
+              body: buildBody(stream, model),
               signal: AbortSignal.timeout(57_000),
             });
             if (!res.ok) {
@@ -386,32 +909,34 @@
 
             let text;
             let summary;
-            const servedModel = res.headers.get("x-proxy-model");
+            served = res.headers.get("x-proxy-model");
             if (stream) {
               ({ text, summary } = await readSse(res, t0));
               showRaw(text);
             } else {
               const data = await res.json();
               showRaw(data);
+              if (data.choices?.[0]?.finish_reason !== "stop") throw new Error("翻译未正常结束");
               text = data.choices?.[0]?.message?.content;
               if (typeof text !== "string" || !text.trim()) throw new Error("未收到译文");
               if (Number.isFinite(data.usage?.total_tokens)) summary = data.usage.total_tokens + " tokens";
             }
+            if (!served) throw new Error("无法确认实际模型");
+            kind = served === model ? "ok" : "wait";
             setResult(text.trim());
-            const elapsed = "耗时 " + Math.round(performance.now() - t0) + " ms";
-            const fallbackNote = servedModel && servedModel !== model ? "已降级为 " + servedModel : "";
-            timing.textContent = [stream ? "流式正常" : "翻译正常", fallbackNote, elapsed, summary].filter(Boolean).join(" · ");
+            ms = Math.round(performance.now() - t0);
+            const elapsed = "耗时 " + ms + " ms";
+            const fallbackNote = served !== model ? "已降级为 " + served : "";
+            timing.textContent = [shortName(model), stream ? "流式正常" : "翻译正常", fallbackNote, elapsed, summary].filter(Boolean).join(" · ");
           } catch (err) {
-            timing.textContent = "自检失败";
+            timing.textContent = shortName(model) + " 自检失败";
             setResult(err.name === "TimeoutError" ? "自检请求超时" : err.message, true);
-          } finally {
-            for (const button of buttons) button.disabled = false;
           }
+          return { at: Date.now(), ms: ms ?? Math.round(performance.now() - t0), kind, served, stream };
         }
 
-        $("run").addEventListener("click", () => selfCheck(false));
-        $("runStream").addEventListener("click", () => selfCheck(true));
-        void checkStatus();
+        $("refresh").onclick = refresh;
+        void refresh();
       })();
     </script>
   </body>

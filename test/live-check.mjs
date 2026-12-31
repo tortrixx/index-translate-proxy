@@ -44,7 +44,7 @@ function request(url, options) {
 async function chat(body) {
   return request(`${BASE}/v1/chat/completions`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: 'https://example.com', ...authHeaders },
+    headers: { 'Content-Type': 'application/json', 'X-Proxy-Self-Check': '1', Origin: 'https://example.com', ...authHeaders },
     body: JSON.stringify(body),
   });
 }
@@ -115,6 +115,15 @@ async function main() {
     assert(/\bauthorization\b/i.test(res.headers.get('access-control-allow-headers') || ''), '预检应显式允许 Authorization');
     await res.text();
     return '204 + ACAO:*';
+  });
+
+  await test('GET /v1/status 区分未启用与有效的日期统计', async () => {
+    const res = await request(BASE + '/v1/status', { headers: authHeaders });
+    assertEqual(res.status, 200, '状态码');
+    const data = await res.json();
+    if (data.enabled === false) return '未启用调用统计';
+    assert(data.enabled === true && data.months?.length === 3 && data.series?.[0]?.id === 'api', '缺少 API 汇总');
+    return data.months.join(' / ');
   });
 
   await test('GET /v1/models 返回模型列表', async () => {
