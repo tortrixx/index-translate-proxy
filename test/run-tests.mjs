@@ -51,7 +51,7 @@ async function startProxy(t, env) {
   const child = spawn(process.execPath, [SERVER], {
     env: {
       ...process.env,
-      PORT: '0', PROXY_API_KEY: '', UPSTREAM_BASE: '', PREPARE_BODY: '1',
+      PORT: '0', STATUS_ENABLED: '0', PROXY_API_KEY: '', UPSTREAM_BASE: '', PREPARE_BODY: '1',
       CONNECT_TIMEOUT_MS: '900', IDLE_TIMEOUT_MS: '700',
       ...env,
     },
@@ -693,4 +693,114 @@ test('官方上游 SSE 翻译', { skip: process.env.SKIP_UPSTREAM === '1', timeo
   const lines = (await res.text()).split(/\r?\n/).filter((line) => line.startsWith('data: '));
   assert.equal(lines.pop(), 'data: [DONE]');
   assert.match(lines.map((line) => JSON.parse(line.slice(6)).choices[0]?.delta?.content ?? '').join(''), /weather/i);
+});
+
+test('统计未开启、鉴权和日期窗口边界', async () => {
+  assert.deepEqual(await (await fetchLocal(proxy.base + '/v1/status')).json(), { enabled: false });
+  assert.equal((await fetchLocal(auth.base + '/api/v1/status')).status, 401);
+  assert.equal((await fetchLocal(proxy.base + '/v1/status?page=4')).status, 400);
+  assert.equal((await post(proxy.base, {}, '/v1/status')).status, 405);
+});
+
+test('北京时间换日，分片 SSE、截断和空译文的计数判定', async () => {
+  const { beijingDay, observeTranslation } = await import('../lib/status.js');
+  assert.equal(beijingDay(Date.parse('2026-12-31T15:59:59Z')), '2026-12-31');
+  assert.equal(beijingDay(Date.parse('2026-12-31T16:00:00Z')), '2027-01-01');
+  const stop = 'data: {"choices":[{"finish_reason":"stop"}]}\r\n\r\n';
+  const valid = firstEvent + stop + doneEvent;
+  for (const [body, expected] of [
+    [valid, true], [firstEvent + stop, false], [firstEvent + doneEvent, false],
+    [stop + doneEvent, false], [valid.replace('stop', 'length'), false],
+    ['data: {"error":{}}\n\n' + valid, false], ['data: broken\n\n' + valid, false],
+  ]) {
+    const check = observeTranslation(true);
+    for (const byte of Buffer.from(body)) check.push(Uint8Array.of(byte));
+    assert.equal(check.complete(), expected, body);
+  }
+  for (const [body, expected] of [
+    ['{"choices":[{"message":{"content":"yes"},"finish_reason":"stop"}]}', true],
+    ['{"choices":[{"message":{"content":"  "},"finish_reason":"stop"}]}', false],
+    ['{"choices":[{"message":{"content":"yes"},"finish_reason":"length"}]}', false],
+    ['invalid', false],
+  ]) {
+    const check = observeTranslation(false);
+    check.push(Buffer.from(body));
+    assert.equal(check.complete(), expected, body);
+  }
+});
+
+test('真实调用按请求和尝试计数，排除自检，存储异常不影响转发', { timeout: 15_000 }, async (t) => {
+  const writes = [];
+  let broken = false;
+  const store = http.createServer(async (req, res) => {
+    assert.equal(req.url, '/multi-exec');
+    assert.equal(req.headers.authorization, 'Bearer local-only');
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const commands = JSON.parse(body);
+    if (broken) return res.writeHead(500).end('private datastore details');
+    if (commands[0][0] === 'HGETALL') {
+      assert.equal(commands.length, 3);
+      const result = ['01:api:ok', '4', '01:api:fail', '1', '01:9B:ms', '420', '01:api:other', '123'];
+      return res.end(JSON.stringify([{ result }, { result: [] }, { result: [] }]));
+    }
+    writes.push(commands);
+    res.end(JSON.stringify(commands.map(() => ({ result: 1 }))));
+  });
+  const port = await listen(store);
+  t.after(() => { store.close(); store.closeAllConnections(); });
+  const p = await startProxy(t, {
+    UPSTREAM_BASE: upstream.url, STATUS_ENABLED: '1', FALLBACK_COOLDOWN_MS: '60000',
+    UPSTASH_REDIS_REST_URL: 'http://127.0.0.1:' + port, UPSTASH_REDIS_REST_TOKEN: 'local-only', VERCEL: '',
+  });
+  const status = await (await fetchLocal(p.base + '/v1/status?page=1')).json();
+  assert.equal(status.enabled, true);
+  assert.deepEqual(status.series[0].days[status.months[0] + '-01'], { ok: 4, fail: 1 });
+  assert.deepEqual(status.series[2].days[status.months[0] + '-01'], { ms: 420 });
+  const data = { choices: [{ message: { content: 'private translation' }, finish_reason: 'stop' }] };
+  upstream.respond(MODEL, (_, res) => res.writeHead(503).end());
+  upstream.respond(FALLBACK_MODEL, (_, res) => res.end(JSON.stringify(data)));
+  t.after(() => {
+    upstream.unrespond(MODEL);
+    upstream.unrespond(FALLBACK_MODEL);
+  });
+  async function nextWrite() {
+    const signal = timeout();
+    while (!writes.length) {
+      signal.throwIfAborted();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    const commands = writes.shift();
+    assert.deepEqual(commands.at(-1), ['EXPIRE', commands[0][1], 366 * 86400]);
+    return commands.slice(0, -1).map(([op, key, field, n]) => {
+      assert.equal(op, 'HINCRBY');
+      assert.match(key, /^index-translate:v1:[\w-]+:\d{4}-\d\d$/);
+      assert.ok(Number.isInteger(n) && n >= 0);
+      return field.slice(3);
+    });
+  }
+  await (await post(p.base, { messages, model: FALLBACK_MODEL }, undefined, {
+    headers: { 'X-Proxy-Self-Check': '1' },
+  })).text();
+  await (await post(p.base, { messages: [] })).text();
+  assert.deepEqual(await (await post(p.base)).json(), data);
+  assert.deepEqual(await nextWrite(), ['api:ok', 'api:ms', 'api:fallback', '35B:fail', '35B:ms', '9B:ok', '9B:ms']);
+  // 冷却期间跳过的 35B 不应额外记一次失败。
+  assert.deepEqual(await (await post(p.base)).json(), data);
+  assert.deepEqual(await nextWrite(), ['api:ok', 'api:ms', 'api:fallback', '9B:ok', '9B:ms']);
+  upstream.respond(FALLBACK_MODEL, (_, res) => res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(firstEvent));
+  const sse = await post(p.base, { messages, stream: true, model: FALLBACK_MODEL });
+  assert.deepEqual(Buffer.from(await sse.arrayBuffer()), firstEvent);
+  assert.deepEqual(await nextWrite(), ['api:fail', 'api:ms', '9B:fail', '9B:ms']);
+  const stream = watchResponse(upstream, FALLBACK_MODEL, res => res.write(firstEvent));
+  const cancelled = await post(p.base, { messages, stream: true, model: FALLBACK_MODEL });
+  await cancelled.body.cancel();
+  await waitFor(stream.closed);
+  assert.deepEqual(await nextWrite(), ['api:cancel', '9B:cancel']);
+  broken = true;
+  upstream.respond(FALLBACK_MODEL, (_, res) => res.end(JSON.stringify(data)));
+  assert.deepEqual(await (await post(p.base)).json(), data);
+  const failed = await fetchLocal(p.base + '/v1/status');
+  assert.equal(failed.status, 503);
+  assert.doesNotMatch(await failed.text(), /private datastore|local-only/);
 });

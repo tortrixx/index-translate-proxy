@@ -35,6 +35,17 @@ npx vercel deploy --prod    # 验收后部署到生产
 - `CONNECT_TIMEOUT_MS` 和 `IDLE_TIMEOUT_MS` 接受正整数毫秒，超出总时限的值按 55 秒处理。请求总时限优先。下游背压期间暂停计算上游空闲时间。
 - 已对显式 Node.js 路由启用 `supportsCancellation`。边缘对浏览器断开的传播需通过 Preview 验证。见 [Vercel Node.js 请求取消](https://vercel.com/docs/functions/runtimes/node-js#cancelled-requests)。
 
+### 启用实际调用统计（可选）
+
+1. 在原 Vercel 项目中，通过 [Marketplace 连接 Upstash Redis](https://vercel.com/docs/redis)。选择适合实际调用量的套餐，建议为本项目单独使用一个数据库。只需线上统计时，将连接限制为 Production。
+2. 在项目的 Environment Variables 确认已注入同一数据库的 `UPSTASH_REDIS_REST_URL` 和 `UPSTASH_REDIS_REST_TOKEN`，也支持 `KV_REST_API_URL` 和 `KV_REST_API_TOKEN`。需要 HTTPS REST 地址和读写令牌。不要把令牌放在前端、提交到仓库或发送到聊天。
+3. 在相同环境设置 `STATUS_ENABLED=1`，部署包含本功能的版本。启动后 `GET /v1/status` 应返回 `enabled: true`。用插件翻译一段文字，稍后刷新页面，核对今天的 API 和模型计数。页面自检不应改变它们。
+4. 若返回 503，检查环境变量是否配对、部署是否生效、服务配额与连接。日志中的 `status_write_failed` 表示本次统计未写入。移除 `STATUS_ENABLED` 并重新部署即可关闭，翻译不依赖 Redis。
+
+使用 [Upstash REST 事务](https://upstash.com/docs/redis/features/restapi)在每月的哈希中原子累加，按 Vercel 环境区分。每月数据在该月最后一次写入 366 天后过期。响应结束后最多等待 1.8 秒写入，失败不重试。无定时探测。
+
+按 [Upstash 计费规则](https://upstash.com/docs/redis/overall/billing)，事务的 `MULTI` 和 `EXEC` 也计入额度。一次常规单模型翻译通常使用 7 条命令（4 次累加、1 次过期设置及 2 条事务命令），读取一页历史使用 5 条。降级重试会增加命令数。仅使用免费额度时请确认数据库为 Free，避免开启按量付费或自动升级。
+
 ## 3. 绑定自定义域名
 
 中国大陆部分网络访问 `*.vercel.app` 时可能遇到连接重置。自定义域名曾改善作者测试网络的可达性，结果随接入网络和时间而变化。
@@ -47,7 +58,7 @@ npx vercel deploy --prod    # 验收后部署到生产
 
 ## 4. 验证部署
 
-打开 `https://api.example.com/`，查看代理和模型列表状态，再运行「翻译自检」和「流式自检」。
+打开 `https://api.example.com/`，查看代理和模型列表状态，再分别选择「普通」和「流式」测试默认模型，检查是否出现降级。
 
 ```bash
 curl -i https://api.example.com/v1/models
