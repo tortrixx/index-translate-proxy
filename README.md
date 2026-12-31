@@ -6,12 +6,12 @@
 
 ## 接入插件
 
-部署后打开项目首页，先在「模型自检」里测试一次翻译。然后在插件中选择自定义 OpenAI 兼容服务，把示例域名换成你的部署域名。
+部署后打开项目首页，展开「模型自检」测试一次翻译，再从「插件配置」复制接口地址和所选模型名称。然后在插件中选择自定义 OpenAI 兼容服务，把示例域名换成你的部署域名。
 
 | 配置项 | 填写内容 |
 | --- | --- |
 | Base URL | `https://api.example.com/v1` |
-| Model | `Index-Translate-35B-A3B` 或 `Index-Translate-9B` |
+| Model | `Index-Translate-35B-A3B`（默认）、`Index-Translate-9B` 或 `Index-Translate-2B` |
 | API Key | 默认可填 `index`。若设置了 `PROXY_API_KEY`，填写对应密钥 |
 
 默认任何人都能调用代理，待翻译内容会发送给上游。请勿填写其他服务的 API Key。需要限制访问或绑定域名时，参见[部署指南](DEPLOY.md)。
