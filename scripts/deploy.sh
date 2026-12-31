@@ -30,7 +30,7 @@ TOKEN_ARGS=()
 if [ -n "${VERCEL_TOKEN:-}" ]; then
   TOKEN_ARGS=(--token="${VERCEL_TOKEN}")
 else
-  echo "→ 未设置 VERCEL_TOKEN，将使用 CLI 已登录的凭据（没有的话先执行 npx vercel login）"
+  "$VC" whoami >/dev/null || "$VC" login
 fi
 
 # .vercel/ 是本地关联文件，不随仓库分发。全新 clone 后若直接 deploy，

@@ -1,81 +1,83 @@
 # 部署指南
 
-项目使用 Node.js 24.x，支持 Vercel Hobby。部署无需构建步骤或 npm 依赖。
+## 部署到 Vercel
 
-## 1. 部署方式
+[一键部署](https://vercel.com/new/clone?repository-url=https://github.com/tortrixx/index-translate-proxy)或[导入已有仓库](https://vercel.com/new)，Framework Preset 选 **Other**。项目使用 Node.js 24.x，无需自定义构建命令。只使用翻译和模型自检时，无需 Redis 或环境变量。
 
-### 一键部署
-
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/tortrixx/index-translate-proxy)
-
-Vercel 会创建仓库副本并部署。也可以在 [Vercel](https://vercel.com/new) 导入已有仓库，Framework Preset 选 **Other**。
-
-### Vercel CLI
+也可以在仓库根目录使用 CLI。更新已有部署时，请确认关联的是原项目，以保留域名和环境配置。
 
 ```bash
-git clone https://github.com/tortrixx/index-translate-proxy.git
-cd index-translate-proxy
 npx vercel login
-npx vercel                 # 预览部署；按提示创建或关联项目
-npx vercel deploy --prod    # 验收后部署到生产
+npx vercel                # 按提示关联项目并创建预览部署
+npx vercel deploy --prod  # 验收后发布到生产
 ```
 
-更新已有服务时，先确认当前目录关联的是原项目，以便继续使用现有域名与环境变量。
+`./scripts/deploy.sh` 会在仓库内安装隔离的 CLI 并直接部署到生产。可提供 `VERCEL_TOKEN`，未提供时使用隔离环境的登录凭据，首次使用按提示登录。尚未关联项目时默认关联 `index-translate-proxy`，可用 `VERCEL_PROJECT` 指定。
 
-### 仓库部署脚本
+## 运行配置
 
-已有项目也可以用 `./scripts/deploy.sh` 直接更新生产环境。脚本在仓库内安装隔离的 CLI，首次运行用 `VERCEL_TOKEN` 授权。没有本地项目关联时，默认关联 `index-translate-proxy`，可通过 `VERCEL_PROJECT` 指定项目。
+在项目的 **Settings → Environment Variables** 选择目标环境，保存后重新部署。以下变量均可选。
 
-## 2. 运行配置
+| 变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `PROXY_API_KEY` | 未设置 | 开启后，API 请求需携带密钥，建议用 `Authorization: Bearer <key>` |
+| `UPSTREAM_BASE` | `https://index-translate.bilibili.com/v1` | 上游 API 根地址。使用可信的最终地址，代理不跟随重定向 |
+| `UPSTREAM_USER_AGENT` | `Index-Translate-Vercel-Proxy/1.0` | 上游请求的 User-Agent |
+| `DEFAULT_MODEL` | `Index-Translate-35B-A3B` | Chat Completions 未指定模型时使用 |
+| `FALLBACK_MODELS` | `Index-Translate-35B-A3B,Index-Translate-9B,Index-Translate-2B` | 只对链内的 Chat Completions 模型降级。空字符串关闭降级 |
+| `FALLBACK_COOLDOWN_MS` | `300000` | 同一函数实例在冷却期内将失败模型排到候选末尾。设为 `0` 关闭 |
+| `CONNECT_TIMEOUT_MS` | `30000` | 每次尝试等待上游响应头的上限（毫秒） |
+| `IDLE_TIMEOUT_MS` | `55000` | 等待首块和后续各块的上限（毫秒） |
+| `STATUS_ENABLED` | 未设置 | 设为 `1` 开启日统计，需另配 Redis |
 
-- 环境变量均为可选。已有部署可沿用现有值。变量说明见 [README](README.md#环境变量)。
-- 默认模型是 `Index-Translate-35B-A3B`，可在插件或请求里显式指定 `Index-Translate-9B`。请求官方通用模型而上游在输出前超时、断连或返回 408/429/5xx 时，代理按 `FALLBACK_MODELS` 自动降级（默认 35B → 9B → 2B），响应头 `X-Proxy-Model` 为实际模型。SSE 一旦开始输出就不会重试；4xx 不降级。详见 [README](README.md#api)。
-- `vercel.json` 保留香港区域 `hkg1`。需要改区域时可编辑该字段，或移除该字段后在项目设置中选择区域。
-- 项目将函数上限设为 60 秒。Vercel Hobby 启用 Fluid Compute 时平台上限为 300 秒，旧版非 Fluid 项目的上限为 60 秒。代理从 handler 开始最多处理 55 秒，给取消上游与结束下游连接预留余量。总时限包括等待模型推理及传输，即使 SSE 持续输出也会在时限到达时结束。见 [Vercel 时长配置](https://vercel.com/docs/functions/configuring-functions/duration)。
-- `CONNECT_TIMEOUT_MS` 和 `IDLE_TIMEOUT_MS` 接受正整数毫秒，超出总时限的值按 55 秒处理。请求总时限优先。下游背压期间暂停计算上游空闲时间。
-- 已对显式 Node.js 路由启用 `supportsCancellation`。边缘对浏览器断开的传播需通过 Preview 验证。见 [Vercel Node.js 请求取消](https://vercel.com/docs/functions/runtimes/node-js#cancelled-requests)。
+**访问权限**　默认允许跨域，未设密钥时 API 和已启用的统计对外开放。代理不向上游转发客户端密钥、Cookie 或 Origin。请勿将密钥写入 URL。启用鉴权后，静态首页无法输入密钥，需通过带密钥的客户端查看统计和测试翻译。Vercel Deployment Protection 独立于代理鉴权。
 
-### 启用实际调用统计（可选）
+**请求限制**　请求体最多 4,500,000 字节。Chat Completions 默认补入 `temperature=0` 和 `chat_template_kwargs.enable_thinking=false`，保留显式参数。代理总时限 55 秒，包含读取请求、降级、流式传输和等待下游接收。连接和空闲超时接受正整数毫秒，均受总时限限制。多个模型可用时，等待响应头和首块会为后续尝试预留时间。开始输出后不再重试，中途断流不会补发 `[DONE]`。
 
-1. 在原 Vercel 项目中，通过 [Marketplace 连接 Upstash Redis](https://vercel.com/docs/redis)。选择适合实际调用量的套餐，建议为本项目单独使用一个数据库。只需线上统计时，将连接限制为 Production。
-2. 在项目的 Environment Variables 确认已注入同一数据库的 `UPSTASH_REDIS_REST_URL` 和 `UPSTASH_REDIS_REST_TOKEN`，也支持 `KV_REST_API_URL` 和 `KV_REST_API_TOKEN`。需要 HTTPS REST 地址和读写令牌。不要把令牌放在前端、提交到仓库或发送到聊天。
-3. 在相同环境设置 `STATUS_ENABLED=1`，部署包含本功能的版本。启动后 `GET /v1/status` 应返回 `enabled: true`。用插件翻译一段文字，稍后刷新页面，核对今天的 API 和模型计数。页面自检不应改变它们。
-4. 若返回 503，检查环境变量是否配对、部署是否生效、服务配额与连接。日志中的 `status_write_failed` 表示本次统计未写入。移除 `STATUS_ENABLED` 并重新部署即可关闭，翻译不依赖 Redis。
+[`vercel.json`](vercel.json) 将区域设为 `hkg1`，函数上限设为 60 秒，并开启请求取消支持。保留 `api/v1/` 显式入口和 `/v1` 重写规则。
 
-使用 [Upstash REST 事务](https://upstash.com/docs/redis/features/restapi)在每月的哈希中原子累加，按 Vercel 环境区分。每月数据在该月最后一次写入 366 天后过期。响应结束后最多等待 1.8 秒写入，失败不重试。无定时探测。
+## 启用实际调用统计
 
-按 [Upstash 计费规则](https://upstash.com/docs/redis/overall/billing)，事务的 `MULTI` 和 `EXEC` 也计入额度。一次常规单模型翻译通常使用 7 条命令（4 次累加、1 次过期设置及 2 条事务命令），读取一页历史使用 5 条。降级重试会增加命令数。仅使用免费额度时请确认数据库为 Free，避免开启按量付费或自动升级。
+1. 在项目的 Storage 中[连接 Upstash Redis](https://vercel.com/docs/redis)。若只需要线上数据，仅连接 **Production**。只用免费额度时，确认选择 **Free**、关闭自动升级及付费附加项，再创建实例。
+2. 确认目标环境有同一数据库的 `KV_REST_API_URL` 和 `KV_REST_API_TOKEN`。也可用 `UPSTASH_REDIS_REST_URL` 和 `UPSTASH_REDIS_REST_TOKEN`，配置后优先使用这组。需要 HTTPS REST 地址和读写令牌，不能用只读令牌。密钥仅保存在服务端。
+3. 在同一环境设置 `STATUS_ENABLED=1` 并重新部署。确认 `GET /v1/status` 返回 `"enabled":true`，用插件翻译一段文字，稍后刷新首页核对当日 API 和模型计数。页面自检和验收脚本带有 `X-Proxy-Self-Check: 1`，不会增加计数。此标记可由客户端指定，不用于鉴权。
+4. 要关闭统计，移除 `STATUS_ENABLED` 并重新部署。关闭后接口返回 `{"enabled":false}`，已存数据按原期限过期。
 
-## 3. 绑定自定义域名
+### 统计口径
 
-中国大陆部分网络访问 `*.vercel.app` 时可能遇到连接重置。自定义域名曾改善作者测试网络的可达性，结果随接入网络和时间而变化。
+仅记录已尝试调用上游的 `/v1/chat/completions`，按请求结束时的北京时间归档。API 按请求计数，耗时含降级。35B、9B、2B 按实际尝试分别计时计数，自定义模型仅计入 API。
 
-1. 在 Vercel 项目的 **Settings → Domains** 添加 `api.example.com`。
-2. 按该项目给出的记录值配置 DNS。若通过 Cloudflare 管理 DNS，可先使用 **DNS only（灰云）** 验证直连，减少代理或挑战页对插件的影响。
-3. 等待 Vercel 控制台显示 DNS 验证与证书签发成功，再从插件所在网络运行 `./scripts/verify-domain.sh api.example.com`。
+成功要求上游返回 2xx、首个候选有非空译文且以 `stop` 结束，流式还须收到 `[DONE]`。普通 JSON 或单个 SSE 事件超过约 100 万字符时按失败处理，转发仍继续。统计反映代理观察到的完成情况，无法判断译文质量。
 
-见 [Vercel 自定义域名配置](https://vercel.com/docs/domains/set-up-custom-domain)。
+成功率按当前三个月的成功次数除以成功与失败总数计算。取消单列，不参与成功率和平均耗时。日历中绿色为全部成功，黄色为有失败但成功率至少 95%，橙色为有成功但低于 95%，红色为全部失败。
 
-## 4. 验证部署
+### 存储与额度
 
-打开 `https://api.example.com/`，查看代理和模型列表状态，再分别选择「普通」和「流式」测试默认模型，检查是否出现降级。
+Redis 按环境和月份保存每日计数与耗时总和，不存原文、译文、IP 或密钥。每月数据自该月最后一次写入起保留 366 天。没有定时探测或历史回填。写入超时或函数提前终止可能漏记，翻译可独立工作。
+
+按每次[事务](https://upstash.com/docs/redis/features/restapi)含 `MULTI` 和 `EXEC` 估算，一次常规单模型翻译约 7 条命令，读取一页约 5 条，降级会增加用量。公开访问也会消耗额度。请以实例的用量面板和[计费说明](https://upstash.com/docs/redis/overall/billing)为准。
+
+## 绑定自定义域名
+
+如果插件所在网络无法直连 `*.vercel.app`，可在 **Settings → Domains** 添加域名，按项目提示设置 DNS 并等待证书签发。使用 Cloudflare 时可先用 DNS only 排除挑战页的影响。详见 [Vercel 域名配置](https://vercel.com/docs/domains/set-up-custom-domain)。
+
+## 验证部署
+
+将示例域名换成你的域名，`PROXY_URL` 不带 `/v1`。已启用鉴权时，先在本地安全设置同名环境变量 `PROXY_API_KEY`。验收脚本会发起真实的普通、流式和批量 JSON 翻译请求。
 
 ```bash
-curl -i https://api.example.com/v1/models
 PROXY_URL=https://api.example.com node test/live-check.mjs
 ```
 
-如已有可选鉴权配置，验收脚本读取 `PROXY_API_KEY`，`curl` 请求需带同一个 Bearer 密钥。
+要同时检查 DNS 和直连 TLS，可改用 `./scripts/verify-domain.sh api.example.com`。它会清除当前脚本进程的代理环境变量，再运行同一套验收。最后按 [README](README.md#接入插件) 配置插件，在实际网页上测试整页翻译。
 
-## 5. 故障排查
+## 故障排查
 
 | 现象 | 检查方法 |
 | --- | --- |
-| 插件报 CORS 或深层路径返回 Vercel `404 NOT_FOUND` | 核对插件地址后缀为 `/v1`，检查部署是否包含 `api/v1/chat/completions.js` 和 `vercel.json` 的重写规则。此前 catch-all 部署曾漏掉深层路径 |
-| 自定义域名 TLS 握手失败 | 确认控制台的 DNS 和证书状态，再用 `curl -v --noproxy '*' https://api.example.com/v1` 查看直连错误，并在另一网络复测 |
-| 返回 `403 Just a moment...` | 检查 Cloudflare 代理与挑战规则，可用 DNS only 复验 |
-| 返回上游 412 | 检查上游地址与 Vercel 出口。历史对照中 Cloudflare Workers 的出口曾收到 412 |
-| 图片翻译返回 413 | 将请求缩小到 4.5 MB 以内 |
-| `/v1/models` 返回 200 且带 `X-Proxy-Fallback` | 当前是内置列表。该响应头区分上游 HTTP 错误、超时、连接失败和列表内容异常 |
-| 返回 504 或已开始的 SSE 中途断开 | 查看函数日志中的 `code` 与 `elapsed_ms`。代理生成的 504 包含 `upstream_timeout` 或 `proxy_deadline`。若收到上游 429，检查 `Retry-After`。日志里的 `event: model_fallback` 表示已自动降级，响应头 `X-Proxy-Model` 是实际使用的模型 |
-| 35B 翻译持续超时、`/v1/models` 却正常 | 这是上游 `Index-Translate-35B-A3B` 公共服务的故障（如 [Index-Translate#54](https://github.com/bilibili/Index-Translate/issues/54)），不是 Vercel 或代理的问题。代理会降级到 9B；也可在插件里直接改用 `Index-Translate-9B` |
+| 返回登录页、401 或 403 | 检查 Vercel 部署保护、代理密钥和域名挑战规则。代理密钥不能代替平台登录 |
+| CORS 报错或 404 | 核对插件 Base URL 末尾的 `/v1`、部署中的显式路由与重写规则 |
+| 返回 413 | 压缩图片或减小单批请求体 |
+| 模型列表正常但翻译失败 | 检查 `X-Proxy-Fallback`，列表可能已回退。分别测试 35B、9B，查看实际响应头 `X-Proxy-Model` |
+| 返回 429、504 或 SSE 中断 | 查看 `Retry-After` 及函数日志中的 `code`、`elapsed_ms` 和 `model_fallback`。用 `Server-Timing` 区分最后一次上游请求前、等待响应头、等待首块的耗时 |
+| 统计返回 503 或调用未入账 | 检查部署环境、REST 变量配对和剩余额度，查找日志 `status_write_failed`。自检、鉴权失败和请求校验失败都不计入统计 |

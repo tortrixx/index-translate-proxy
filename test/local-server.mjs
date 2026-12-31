@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import { PassThrough } from 'node:stream';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import health from '../api/v1/index.js';
 import status from '../api/v1/status.js';
 import models from '../api/v1/models.js';
@@ -92,7 +92,7 @@ export function createLocalServer({
   });
 }
 
-if (process.argv[1] && fileURLToPath(pathToFileURL(process.argv[1])) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const port = Number(process.env.PORT || 8080);
   const server = createLocalServer();
   server.listen(port, '127.0.0.1', () => {

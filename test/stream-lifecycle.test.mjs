@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { EventEmitter, getEventListeners, once } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
-import handler from '../lib/proxy.js';
+// 本文件独立运行，模拟请求不应读取部署凭据或触发真实统计。
+for (const key of ['PROXY_API_KEY', 'STATUS_ENABLED', 'DEFAULT_MODEL', 'FALLBACK_MODELS',
+  'CONNECT_TIMEOUT_MS', 'IDLE_TIMEOUT_MS', 'FALLBACK_COOLDOWN_MS']) delete process.env[key];
+const { default: handler } = await import('../lib/proxy.js');
 
 const firstEvent = Buffer.from('data: first\n\n');
 const doneEvent = Buffer.from('data: [DONE]\n\n');
@@ -206,5 +209,36 @@ for (const cancellation of ['close', 'request-error', 'deadline']) {
     assert.equal(state.res.writableEnded, false);
     assert.equal(state.res.destroyed, true);
     assertReleased(state);
+  });
+}
+
+for (const status of [400, 200]) {
+  test(`收到 ${status} 响应头后无正文，只有成功响应可因首块超时降级`, { timeout: 3000 }, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    t.mock.method(console, 'warn', () => {});
+    const models = [];
+    t.mock.method(globalThis, 'fetch', async (_, { signal, body }) => {
+      models.push(JSON.parse(body).model);
+      if (models.length > 1) return new Response('ok');
+      return new Response(new ReadableStream({
+        start(source) {
+          signal.addEventListener('abort', () => source.error(signal.reason), { once: true });
+        },
+      }), { status });
+    });
+    const req = Object.assign(new PassThrough(), {
+      method: 'POST', url: '/v1/chat/completions', headers: { 'content-type': 'application/json' },
+      body: { messages: [{ role: 'user', content: 'hello' }] },
+    });
+    const res = new SlowResponse();
+    res.pauseFirstWrite = false;
+    const pending = handler(req, res);
+    await new Promise(setImmediate);
+    t.mock.timers.tick(19_000);
+    await pending;
+    const expected = ['Index-Translate-35B-A3B'];
+    if (status === 200) expected.push('Index-Translate-9B');
+    assert.deepEqual(models, expected);
+    assert.equal(res.statusCode, status === 200 ? 200 : 504);
   });
 }
