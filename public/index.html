@@ -112,7 +112,8 @@
       .bars .wait { background-image: repeating-linear-gradient(120deg, transparent 0 3px, #ffffff58 3px 5px) }
       .bars .bad::after { content: ""; position: absolute; inset: 45% 20%; background: var(--surface) }
       .bars i[title]:hover { outline: 2px solid var(--tone); outline-offset: 1px }
-      .legend { gap: 16px; padding: 14px 0; flex-wrap: wrap; font-size: 12px }
+      .legend { gap: 16px; padding: 14px 24px; flex-wrap: wrap; font-size: 12px }
+      .settings .legend { padding-inline: 0 }
       .legend span::before { content: ""; display: inline-block; margin-right: 6px; width: 8px; height: 8px; border-radius: 2px; background: var(--tone, var(--track)) }
       .legend small { margin-left: auto; font-size: inherit }
       summary { list-style: none; display: flex; align-items: center; gap: 6px }
@@ -182,7 +183,7 @@
         .name, .rate { font-size: 15px }
         .bars { gap: 3px; margin: 10px 0 4px }
         .bars i { border-radius: 2px; height: 18px }
-        .legend { padding: 13px 0; justify-content: space-between; gap: 4px }
+        .legend { padding: 13px 15px; justify-content: space-between; gap: 4px }
         .history summary { min-height: 36px }
         .checkedAt { display: none }
         .history summary, small, .hint, #scope, .muted { font-size: 12px }

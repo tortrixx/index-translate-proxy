@@ -734,6 +734,9 @@ test('北京时间换日，分片 SSE、截断和空译文的计数判定', asyn
   assert.equal(beijingDay(Date.parse('2026-12-31T16:00:00Z')), '2027-01-01');
   const stop = 'data: {"choices":[{"finish_reason":"stop"}]}\r\n\r\n';
   const valid = firstEvent + stop + doneEvent;
+  const primary = 'data: {"choices":[{"index":0,"delta":{"content":"yes"}}]}\n\n';
+  const otherStop = 'data: {"choices":[{"index":1,"finish_reason":"stop"}]}\n\n';
+  const mixed = 'data: {"choices":[{"index":1,"finish_reason":"length"},{"index":0,"finish_reason":"stop"}]}\n\n';
   const oversized = Buffer.from(':' + 'x'.repeat(1_048_576) + '\n\n' + valid);
   for (const split of [0, 1_048_577]) {
     const observer = observeTranslation(true);
@@ -743,6 +746,7 @@ test('北京时间换日，分片 SSE、截断和空译文的计数判定', asyn
   }
   for (const [body, expected] of [
     [valid, true], [firstEvent + stop, false], [firstEvent + doneEvent, false],
+    [primary + otherStop + doneEvent, false], [primary + mixed + doneEvent, true],
     [stop + doneEvent, false], [valid.replace('stop', 'length'), false],
     ['data: {"error":{}}\n\n' + valid, false], ['data: broken\n\n' + valid, false],
   ]) {
