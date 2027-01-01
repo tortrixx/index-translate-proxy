@@ -4,7 +4,8 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 // 本文件独立运行，模拟请求不应读取部署凭据或触发真实统计。
 for (const key of ['PROXY_API_KEY', 'STATUS_ENABLED', 'DEFAULT_MODEL', 'FALLBACK_MODELS',
-  'CONNECT_TIMEOUT_MS', 'IDLE_TIMEOUT_MS', 'FALLBACK_COOLDOWN_MS']) delete process.env[key];
+  'CONNECT_TIMEOUT_MS', 'IDLE_TIMEOUT_MS']) delete process.env[key];
+process.env.FALLBACK_COOLDOWN_MS = '0';
 const { default: handler } = await import('../lib/proxy.js');
 
 const firstEvent = Buffer.from('data: first\n\n');
@@ -211,6 +212,46 @@ for (const cancellation of ['close', 'request-error', 'deadline']) {
     assertReleased(state);
   });
 }
+
+test('504 错误正文取消未完成时也能降级，最后一次限流响应原样返回', async t => {
+  t.mock.method(console, 'warn', () => {});
+  const models = [];
+  const cleanup = Promise.withResolvers();
+  let cancelled = false;
+  t.mock.method(globalThis, 'fetch', async (_, { body }) => {
+    models.push(JSON.parse(body).model);
+    if (models.length === 1) return new Response(new ReadableStream({
+      cancel() {
+        cancelled = true;
+        return cleanup.promise;
+      },
+    }), { status: 504 });
+    const last = models.length === 3;
+    return new Response('limited', {
+      status: last ? 429 : 503, headers: { 'Retry-After': last ? '7' : '30' },
+    });
+  });
+  const req = Object.assign(new PassThrough(), {
+    method: 'POST', url: '/v1/chat/completions', headers: { 'content-type': 'application/json' },
+    body: { messages: [{ role: 'user', content: 'hello' }] },
+  });
+  const res = new SlowResponse();
+  res.pauseFirstWrite = false;
+  const pending = handler(req, res);
+  try {
+    await new Promise(setImmediate);
+    assert.equal(cancelled, true);
+    assert.equal(res.writableEnded, true);
+    assert.deepEqual(models, ['Index-Translate-35B-A3B', 'Index-Translate-9B', 'Index-Translate-2B']);
+    assert.equal(res.statusCode, 429);
+    assert.equal(res.headers.get('retry-after'), '7');
+    assert.equal(res.headers.get('x-proxy-model'), models[2]);
+    assert.equal(Buffer.concat(res.chunks).toString(), 'limited');
+  } finally {
+    cleanup.reject(new Error('late cancellation failure'));
+    await pending;
+  }
+});
 
 for (const status of [400, 200]) {
   test(`收到 ${status} 响应头后无正文，只有成功响应可因首块超时降级`, { timeout: 3000 }, async t => {

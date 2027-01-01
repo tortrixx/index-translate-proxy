@@ -660,7 +660,7 @@ test('降级链会继续尝试 2B，响应头标明实际使用的模型', { tim
   assert.equal((await res.json()).echo.body.model, 'Index-Translate-2B');
 });
 
-test('上游 4xx 不触发降级', { timeout: 10_000 }, async (t) => {
+test('上游 400 不触发降级', { timeout: 10_000 }, async (t) => {
   let hits = 0;
   upstream.respond(MODEL, (req, res) => {
     hits += 1;
@@ -756,6 +756,7 @@ test('北京时间换日，分片 SSE、截断和空译文的计数判定', asyn
   }
   for (const [body, expected] of [
     ['{"choices":[{"message":{"content":"yes"},"finish_reason":"stop"}]}', true],
+    ['{"choices":[{"message":{"content":"<think>标签示例</think>"},"finish_reason":"stop"}]}', true],
     ['{"choices":[{"message":{"content":"  "},"finish_reason":"stop"}]}', false],
     ['{"choices":[{"message":{"content":"yes"},"finish_reason":"length"}]}', false],
     ['invalid', false],
@@ -763,6 +764,20 @@ test('北京时间换日，分片 SSE、截断和空译文的计数判定', asyn
     const check = observeTranslation(false);
     check.push(Buffer.from(body));
     assert.equal(check.complete(), expected, body);
+  }
+});
+
+test('固定探测只接受完整的前置思考块和非空正文', async () => {
+  const { observeTranslation } = await import('../lib/status.js');
+  for (const [content, expected] of [
+    ['<think>a<think>b</think>unfinished', false],
+    ['</think>weather', false],
+    ['<think>a</think>\n<think>b</think> ', false],
+    [' <think>a</think>\n<think>b</think> Nice weather.', true],
+  ]) {
+    const check = observeTranslation(false, { probe: true });
+    check.push(Buffer.from(JSON.stringify({ choices: [{ message: { content }, finish_reason: 'stop' }] })));
+    assert.equal(check.complete(), expected, content);
   }
 });
 
@@ -799,7 +814,7 @@ test('真实调用按请求和尝试计数，排除自检，存储异常不影�
   assert.deepEqual(status.series[0].days[status.months[0] + '-01'], { ok: 4, fail: 1 });
   assert.deepEqual(status.series[2].days[status.months[0] + '-01'], { ms: 420 });
   const data = { choices: [{ message: { content: 'private translation' }, finish_reason: 'stop' }] };
-  upstream.respond(MODEL, (_, res) => res.writeHead(503).end());
+  upstream.respond(MODEL, (_, res) => res.writeHead(429, { 'Retry-After': '30' }).end());
   upstream.respond(FALLBACK_MODEL, (_, res) => res.end(JSON.stringify(data)));
   t.after(() => {
     upstream.unrespond(MODEL);
@@ -826,7 +841,10 @@ test('真实调用按请求和尝试计数，排除自检，存储异常不影�
   await (await post(p.base, { messages: [] })).text();
   // 正文可即时读取，但不能在 Redis 确认前结束响应，否则云函数可能提前暂停。
   holdWrite = deferred();
-  const reader = (await post(p.base)).body.getReader();
+  const recovered = await post(p.base);
+  assert.equal(recovered.headers.get('retry-after'), null);
+  assert.equal(recovered.headers.get('x-proxy-model'), FALLBACK_MODEL);
+  const reader = recovered.body.getReader();
   const bytes = Buffer.from(JSON.stringify(data));
   const chunks = [];
   let received = 0;
@@ -945,6 +963,16 @@ test('探测独立鉴权、同一时段去重，逐模型直连且不写翻译�
   const corrupt = await fetchLocal(url, client);
   assert.equal(corrupt.status, 503);
   assert.doesNotMatch(await corrupt.text(), /private/);
+  records.clear();
+  const contents = ['<think>分析</think> ', '<think>未完成', '<think>分析</think>\nNice weather.'];
+  names.forEach((name, index) => mock.respond(name, (_, res) => {
+    res.end(JSON.stringify({ choices: [{ message: { content: contents[index] }, finish_reason: 'stop' }] }));
+  }));
+  await run();
+  const checked = (await (await fetchLocal(url, client)).json()).samples.find(s => s.results).results;
+  assert.equal(checked['35B'], 'invalid');
+  assert.equal(checked['9B'], 'invalid');
+  assert.ok(Number.isFinite(checked['2B']));
   records.clear();
   rejectSave = true;
   const failed = await fetchLocal(url, { method: 'POST', headers });
