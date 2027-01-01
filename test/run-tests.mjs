@@ -770,6 +770,10 @@ test('北京时间换日，分片 SSE、截断和空译文的计数判定', asyn
 test('固定探测只接受完整的前置思考块和非空正文', async () => {
   const { observeTranslation } = await import('../lib/status.js');
   for (const [content, expected] of [
+    ['\u200b', false],
+    ['<think>分析</think>\u200b\u200d ', false],
+    ['<THINK>分析</THINK>', false],
+    ['<Think>分析</THINK> Nice weather.', true],
     ['<think>a<think>b</think>unfinished', false],
     ['</think>weather', false],
     ['<think>a</think>\n<think>b</think> ', false],
