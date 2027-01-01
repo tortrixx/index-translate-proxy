@@ -99,7 +99,7 @@
       #probeNote { padding: 14px 0; font-size: 13px; color: var(--muted) }
       .duration { height: 5px; border-radius: 4px; margin-top: 10px; background: var(--track) }
       .duration::before { content: ""; display: block; height: 100%; border-radius: inherit; background: var(--point); width: var(--width) }
-      #probePanel:has(#probeNote) + small { display: none }
+      #probePanel:has(#probeNote:last-child) + small { display: none }
       .probe { padding: 16px 0 }
       .probe + .probe, #probeDetail { border-top: 1px solid var(--rule) }
       .probe strong::before {
@@ -603,7 +603,7 @@
           const panel = $("probePanel");
           const first = samples.findIndex(s => s.results);
           if (first < 0) {
-            panel.replaceChildren(probeNote("最近 24 小时暂无探测记录"));
+            panel.replaceChildren(probeNote("最近 24 小时暂无探测记录，请检查定时任务。"));
             return;
           }
           // 只从第一条记录开始绘制，让刚启用时的少量样本也能读清。
@@ -716,6 +716,9 @@
             axis.append(label);
           }
           panel.replaceChildren(...charts, axis, detail);
+          if (!samples[last].results && !samples[last - 1].results) {
+            panel.prepend(probeNote("连续缺测，请检查定时任务和存储。模型状态未知。"));
+          }
           select(last);
         }
 

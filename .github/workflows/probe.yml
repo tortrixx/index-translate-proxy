@@ -3,13 +3,14 @@ name: Model probes
 on:
   schedule:
     - cron: '7,37 * * * *'
+    - cron: '23 3 1,15 * *'
   workflow_dispatch:
 
 permissions: {}
 
 jobs:
   probe:
-    if: github.ref == 'refs/heads/main' && vars.PROBE_URL != ''
+    if: github.ref == 'refs/heads/main' && vars.PROBE_URL != '' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '7,37 * * * *')
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -19,7 +20,24 @@ jobs:
           PROBE_SECRET: ${{ secrets.PROBE_SECRET }}
         shell: bash
         run: |
-          : "${PROBE_SECRET:?Missing PROBE_SECRET}"
+          [[ "$PROBE_URL" =~ ^https://[a-zA-Z0-9.-]+$ ]] || { echo 'Invalid PROBE_URL'; exit 1; }
+          [[ "$PROBE_SECRET" =~ ^[a-f0-9]{64}$ ]] || { echo 'Invalid PROBE_SECRET'; exit 1; }
           curl --silent --show-error --fail --max-time 70 --proto '=https' \
             --request POST --header "Authorization: Bearer $PROBE_SECRET" \
-            "$PROBE_URL/v1/probes" | jq -e 'select(.skipped == true or (.results | length) == 3)'
+            "$PROBE_URL/v1/probes" | jq -e '
+              if .skipped == true then "Already sampled"
+              elif (.at | type) == "number" and (.results | keys) == ["2B","35B","9B"]
+              then "Probe recorded" else error("Unexpected probe response") end'
+
+  # 单独授予维护任务写权限，不检出代码、接触探测密钥或创建保活提交。
+  maintain:
+    if: github.ref == 'refs/heads/main' && vars.PROBE_URL != '' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '23 3 1,15 * *')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    timeout-minutes: 2
+    steps:
+      - name: 预防公开仓库长期不活跃导致调度暂停
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/probe.yml/enable"

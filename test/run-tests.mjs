@@ -52,7 +52,7 @@ async function startProxy(t, env) {
     env: {
       ...process.env,
       DEFAULT_MODEL: '', FALLBACK_MODELS: undefined, FALLBACK_COOLDOWN_MS: '', UPSTREAM_USER_AGENT: '',
-      PORT: '0', STATUS_ENABLED: '0', PROXY_API_KEY: '', UPSTREAM_BASE: '', PREPARE_BODY: '1',
+      PORT: '0', STATUS_ENABLED: '0', PROBE_SECRET_SHA256: '', PROXY_API_KEY: '', UPSTREAM_BASE: '', PREPARE_BODY: '1',
       CONNECT_TIMEOUT_MS: '900', IDLE_TIMEOUT_MS: '700',
       ...env,
     },
@@ -771,11 +771,11 @@ test('真实调用按请求和尝试计数，排除自检，存储异常不影�
   let broken = false;
   let holdWrite;
   const store = http.createServer(async (req, res) => {
-    assert.equal(req.url, '/multi-exec');
     assert.equal(req.headers.authorization, 'Bearer local-only');
     let body = '';
     for await (const chunk of req) body += chunk;
     const commands = JSON.parse(body);
+    assert.equal(req.url, commands[0][0] === 'HGETALL' ? '/pipeline' : '/multi-exec');
     if (broken) return res.writeHead(500).end('private datastore details');
     if (commands[0][0] === 'HGETALL') {
       assert.equal(commands.length, 3);
@@ -792,7 +792,9 @@ test('真实调用按请求和尝试计数，排除自检，存储异常不影�
     UPSTREAM_BASE: upstream.url, STATUS_ENABLED: '1', FALLBACK_COOLDOWN_MS: '60000',
     UPSTASH_REDIS_REST_URL: 'http://127.0.0.1:' + port, UPSTASH_REDIS_REST_TOKEN: 'local-only', VERCEL: '',
   });
-  const status = await (await fetchLocal(p.base + '/v1/status?page=1')).json();
+  const page = await fetchLocal(p.base + '/v1/status?page=1');
+  assert.match(page.headers.get('cache-control'), /s-maxage=15/);
+  const status = await page.json();
   assert.equal(status.enabled, true);
   assert.deepEqual(status.series[0].days[status.months[0] + '-01'], { ok: 4, fail: 1 });
   assert.deepEqual(status.series[2].days[status.months[0] + '-01'], { ms: 420 });
@@ -860,6 +862,7 @@ test('真实调用按请求和尝试计数，排除自检，存储异常不影�
   assert.deepEqual(await (await post(p.base)).json(), data);
   const failed = await fetchLocal(p.base + '/v1/status');
   assert.equal(failed.status, 503);
+  assert.equal(failed.headers.get('cache-control'), 'no-store');
   assert.doesNotMatch(await failed.text(), /private datastore|local-only/);
 });
 
@@ -868,13 +871,16 @@ test('探测独立鉴权、同一时段去重，逐模型直连且不写翻译�
   const token = 'a'.repeat(64);
   const headers = { Authorization: 'Bearer ' + token };
   const records = new Map();
+  let rejectSave = false;
   const calls = [];
   const store = http.createServer(async (req, res) => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
+    assert.equal(req.url, '/pipeline');
     const [[cmd, key, ...args]] = JSON.parse(raw);
     let result;
     if (cmd === 'MGET') {
+      assert.equal(args.length, 48);
       result = [key, ...args].map(k => records.get(k) ?? null);
     } else {
       assert.equal(cmd, 'SET');
@@ -882,7 +888,7 @@ test('探测独立鉴权、同一时段去重，逐模型直连且不写翻译�
       const [value, ...opts] = args;
       if (value === 'pending') assert.deepEqual(opts, ['NX', 'EX', 90]);
       else assert.deepEqual(opts, ['EX', 604800]);
-      result = opts.includes('NX') && records.has(key) ? null : 'OK';
+      result = (opts.includes('NX') ? records.has(key) : rejectSave) ? null : 'OK';
       if (result) records.set(key, value);
     }
     res.end(JSON.stringify([{ result }]));
@@ -918,7 +924,9 @@ test('探测独立鉴权、同一时段去重，逐模型直连且不写翻译�
   const runs = await Promise.all([run(), run()]);
   assert.equal(runs.filter(r => r.skipped).length, 1);
   assert.deepEqual(calls, names);
-  const { samples } = await (await fetchLocal(url, client)).json();
+  const history = await fetchLocal(url, client);
+  assert.equal(history.headers.get('cache-control'), 'no-store');
+  const { samples } = await history.json();
   assert.equal(samples.length, 48);
   assert.equal(samples[1].slot - samples[0].slot, 1800000);
   const { results } = samples.find(s => s.results);
@@ -926,4 +934,21 @@ test('探测独立鉴权、同一时段去重，逐模型直连且不写翻译�
   assert.equal(results['9B'], 'invalid');
   assert.ok(Number.isFinite(results['2B']));
   assert.deepEqual(await (await fetchLocal(proxy.base + '/v1/probes')).json(), { enabled: false });
+
+  const [key, stored] = records.entries().next().value;
+  const original = JSON.parse(stored);
+  records.set(key, JSON.stringify({ ...original, extra: 'private', results: { ...results, secret: 'private' } }));
+  const body = await (await fetchLocal(url, client)).text();
+  assert.doesNotMatch(body, /private/);
+  assert.deepEqual(JSON.parse(body).samples.find(s => s.results).results, results);
+  records.set(key, JSON.stringify({ ...original, results: { ...results, '9B': 'private' } }));
+  const corrupt = await fetchLocal(url, client);
+  assert.equal(corrupt.status, 503);
+  assert.doesNotMatch(await corrupt.text(), /private/);
+  records.clear();
+  rejectSave = true;
+  const failed = await fetchLocal(url, { method: 'POST', headers });
+  assert.equal(failed.status, 503);
+  assert.equal(failed.headers.get('cache-control'), 'no-store');
+  assert.equal((await (await fetchLocal(url, client)).json()).samples.some(s => s.results), false);
 });
