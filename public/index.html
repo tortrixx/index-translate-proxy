@@ -226,7 +226,7 @@
       .calendar i { background: var(--tone, var(--track)); flex: 1; border-radius: 3px }
       .service .partial, .legend .partial { --tone: #dc960b }
       .service .poor, .legend .poor { --tone: #ea6518 }
-      .calendar .future { background: transparent; box-shadow: inset 0 0 0 1px var(--track) }
+      .service .summary { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline }
       .calendar input { appearance: none; position: absolute; inset: -6px 0; margin: 0; width: 100%; height: 37px; cursor: crosshair; opacity: 0; touch-action: pan-y }
       .calendar input::-webkit-slider-thumb { appearance: none; width: 1px; height: 30px }
       .calendar input::-moz-range-thumb { width: 1px; height: 30px; border: none }
@@ -246,16 +246,25 @@
         .system-head { display: flex; gap: 0; margin: 20px 0 12px }
         .system-head > div:first-child { display: contents }
         .system-head small { order: 3; width: 100% }
-        .period { gap: 0; font-size: 13px }
-        #period { min-width: 128px }
+        .period { gap: 0; font-size: 12px }
+        #period { min-width: 0 }
         .service { padding: 14px 15px 16px }
         .service strong, .service .percent { font-size: 14px }
         .calendar { gap: 1px; height: 26px }
         .calendar i { border-radius: 1.5px }
-        .service .group { gap: 5px }
+        .service .group { gap: 5px; margin-left: auto }
+        .service .summary { display: contents }
+        .service .summary small { order: 1; width: 100% }
+        .service .line { gap: 4px }
+        #dayKey { justify-content: flex-start; gap: 6px 12px }
         .service .muted { font-size: 11px }
         .calendar output { width: min(252px,100%) }
         #statusNote { padding: 15px }
+      }
+      @media (max-width: 365px) {
+        #modelStatus { font-size: 11px; text-wrap: balance }
+        .system-head small { text-wrap: balance }
+        #dayKey { gap: 6px 9px; font-size: 11px }
       }
     </style>
     <script>
@@ -299,15 +308,15 @@
             <small id="modelStatus">等待模型列表</small>
           </div>
         </div>
-        <button class="icon" id="refresh" aria-label="刷新代理和模型列表" title="刷新状态">
+        <button class="icon" id="refresh" aria-label="刷新代理、模型列表和调用统计" title="刷新状态">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v5h-5M4 19v-5h5M4.5 9A8 8 0 0 1 20 10M4 14a8 8 0 0 0 15.5 1"/></svg>
         </button>
       </div>
       <section aria-labelledby="systemTitle">
         <div class="section line system-head">
           <div>
-            <h2 id="systemTitle">系统状态</h2>
-            <small>实际翻译请求 · 北京时间 · 不含页面自检</small>
+            <h2 id="systemTitle">翻译统计</h2>
+            <small>API 按请求、模型按尝试统计 · 北京时间 · 不含自检</small>
           </div>
           <div class="group period" id="paging" hidden>
             <button class="icon" id="older" aria-label="前三个月"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg></button>
@@ -319,7 +328,7 @@
           <div id="statusNote" class="muted" role="status">正在读取调用记录…</div>
           <div id="timeline"></div>
           <div class="legend" id="dayKey" hidden>
-            <span class="ok">正常</span><span class="partial">部分异常</span><span class="poor">严重异常</span><span class="bad">失败</span><span>无数据</span>
+            <span class="ok">全部成功</span><span class="partial">95% 至不足 100%</span><span class="poor">不足 95%（有成功）</span><span class="bad">全部失败</span><span>无样本</span>
             <small>每格一天 · 选择日期查看详情</small>
           </div>
         </div>
@@ -370,7 +379,7 @@
         </details>
       </div>
       <footer class="line">
-        <span>降级表示其他模型完成了翻译，不计入原模型成功次数。</span>
+        <span>备用模型完成的翻译计入 API 成功。取消的调用不计入成功率。</span>
         <a href="https://github.com/bilibili/Index-Translate">上游项目 ↗</a>
       </footer>
     </main>
@@ -447,8 +456,7 @@
           return ok / (ok + fail) >= .95 ? "partial" : "poor";
         }
 
-        function dayDetails(day, today, record, id) {
-          if (day > today) return day + "　尚未到来";
+        function dayDetails(day, record, id) {
           const { ok = 0, fail = 0, ms = 0, cancel = 0, fallback = 0 } = record;
           const n = ok + fail;
           if (!n && !cancel) return day + "　暂无记录";
@@ -461,10 +469,10 @@
           return lines.join("\n");
         }
 
-        function serviceRow({ id, days }, dates, today) {
+        function serviceRow({ id, days }, dates) {
           const row = document.createElement("div");
           row.className = "service";
-          row.innerHTML = '<div class="line"><strong></strong><div class="group"><span class="muted"></span><span class="percent"></span></div></div>' +
+          row.innerHTML = '<div class="line"><div class="summary"><strong></strong><small hidden></small></div><div class="group"><span class="muted"></span><span class="percent"></span></div></div>' +
             '<div class="calendar"><input type="range" min="0"><output hidden></output></div>';
           const name = row.querySelector("strong");
           name.textContent = serviceNames[id];
@@ -473,19 +481,28 @@
           const tip = calendar.querySelector("output");
           input.setAttribute("aria-label", serviceNames[id] + " 每日调用详情");
           input.max = dates.length - 1;
-          const todayIndex = dates.indexOf(today);
-          input.value = todayIndex < 0 ? input.max : todayIndex;
-          let ok = 0, total = 0;
+          input.value = input.max;
+          let ok = 0, fail = 0, fallback = 0, cancel = 0;
           const bars = dates.map(day => {
             const record = days[day] || {};
             const bar = document.createElement("i");
-            bar.className = day > today ? "future" : dailyState(record);
+            bar.className = dailyState(record);
             calendar.append(bar);
             ok += record.ok || 0;
-            total += (record.ok || 0) + (record.fail || 0);
+            fail += record.fail || 0;
+            fallback += record.fallback || 0;
+            cancel += record.cancel || 0;
             return bar;
           });
-          const overall = dailyState({ ok, fail: total - ok });
+          const total = ok + fail;
+          const overall = dailyState({ ok, fail });
+          const details = [];
+          if (id === "api" && fallback) details.push("备用模型完成 " + fallback + " 次");
+          if (fail) details.push("失败 " + fail + " 次");
+          if (cancel) details.push("取消 " + cancel + " 次");
+          const summary = row.querySelector("small");
+          summary.textContent = details.join(" · ");
+          summary.hidden = !details.length;
           name.dataset.mark = !overall ? "–" : overall === "ok" ? "✓" : overall === "bad" ? "×" : "!";
           name.className = overall;
           name.title = total ? "所选时段成功率 " + percent(ok, total) : "所选时段暂无有效调用";
@@ -501,22 +518,27 @@
             input.value = index;
             bars[index].classList.add("active");
             tip.style.setProperty("--x", (index + .5) * 100 / dates.length + "%");
-            tip.textContent = dayDetails(date, today, days[date] || {}, id);
+            tip.textContent = dayDetails(date, days[date] || {}, id);
             input.setAttribute("aria-valuetext", tip.textContent);
             tip.hidden = false;
           }
           function point(event) {
-            const rect = calendar.getBoundingClientRect();
-            const index = Math.floor((event.clientX - rect.left) / rect.width * dates.length);
+            const first = bars[0].getBoundingClientRect();
+            const last = bars.at(-1).getBoundingClientRect();
+            const step = (last.left - first.left) / (bars.length - 1);
+            const index = Math.round((event.clientX - first.left - first.width / 2) / step);
             select(Math.min(dates.length - 1, Math.max(0, index)));
           }
-          input.onpointermove = input.onpointerdown = point;
-          input.onpointerup = event => {
-            if (event.pointerType === "touch") {
-              input.focus({ preventScroll: true });
-              point(event);
-            }
+          // 原生滑块按端点取值，会把靠近两端的点击移到相邻日期。键盘仍用原生行为。
+          input.onpointerdown = event => {
+            if (!event.isPrimary || event.button !== 0) return;
+            event.preventDefault();
+            input.focus({ preventScroll: true });
+            input.setPointerCapture(event.pointerId);
+            point(event);
           };
+          input.onpointermove = point;
+          input.onpointercancel = hide;
           input.onpointerleave = event => { if (event.pointerType === "mouse") hide(); };
           input.onfocus = input.oninput = () => select(input.valueAsNumber);
           input.onblur = hide;
@@ -525,6 +547,7 @@
         }
 
         function statusUnavailable(message) {
+          page = 0;
           $("timeline").replaceChildren();
           $("dayKey").hidden = $("paging").hidden = true;
           $("statusNote").textContent = message;
@@ -542,24 +565,37 @@
             });
             const data = await res.json();
             if (controller.signal.aborted) return;
-            if (res.status === 401) return statusUnavailable("查看系统状态需要密钥。");
+            if (res.status === 401) return statusUnavailable("查看翻译统计需要密钥。");
             if (!res.ok) throw new Error();
             if (data.enabled === false) return statusUnavailable("尚未启用调用统计。启用后将按天记录翻译结果。");
             if (data.enabled !== true) throw new Error();
             const { months, today, series } = data;
             const dates = months.flatMap(month => {
               const [year, number] = month.split("-").map(Number);
-              const size = new Date(Date.UTC(year, number, 0)).getUTCDate();
+              // 月份沿用服务端分页，当前月只展示北京时间已到的日期。
+              const size = month === today.slice(0, 7) ? Number(today.slice(-2)) : new Date(Date.UTC(year, number, 0)).getUTCDate();
               return Array.from({ length: size }, (_, i) => month + "-" + String(i + 1).padStart(2, "0"));
             });
-            const label = month => month.replace("-", "年") + "月";
-            $("timeline").replaceChildren(...series.map(row => serviceRow(row, dates, today)));
-            $("period").textContent = label(months[0]) + " – " + label(months[2]);
+            const label = date => date.replaceAll("-", ".");
+            const hasRecords = series.some(row => dates.some(day => {
+              const record = row.days[day];
+              return record && (record.ok || record.fail || record.cancel);
+            }));
+            $("timeline").replaceChildren(...(hasRecords ? series.map(row => serviceRow(row, dates)) : []));
+            $("period").textContent = label(dates[0]) + " – " + label(dates.at(-1));
             page = next;
-            $("dayKey").hidden = $("paging").hidden = false;
-            $("statusNote").hidden = true;
+            $("paging").hidden = false;
+            $("dayKey").hidden = !hasRecords;
+            $("statusNote").hidden = hasRecords;
+            if (!hasRecords) $("statusNote").textContent = "这段时间没有翻译记录。";
           } catch {
-            if (!controller.signal.aborted) statusUnavailable("暂时无法读取统计，请刷新重试。");
+            if (controller.signal.aborted) return;
+            if (next !== page) {
+              $("statusNote").textContent = "切换日期失败，仍显示原时段。请重试。";
+              $("statusNote").hidden = false;
+            } else {
+              statusUnavailable("暂时无法读取统计，请刷新重试。");
+            }
           } finally {
             if (!controller.signal.aborted) {
               $("older").disabled = page === 3;
@@ -737,7 +773,7 @@
           checking = false;
           $("refresh").disabled = testing;
           $("refresh").removeAttribute("aria-busy");
-          $("modelStatus").textContent += " · " + new Date().toLocaleTimeString("zh-CN");
+          $("modelStatus").textContent += " · " + new Date().toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai" }) + " 北京时间";
         }
 
         function unavailable(reason) {
@@ -789,7 +825,7 @@
             }
             const fallback = res.headers.get("x-proxy-fallback");
             if (fallback) setStatus("wait", "代理在线 · 模型列表回退");
-            $("modelStatus").textContent = fallback ? "使用内置回退列表 · " + fallback : "上游模型列表可用";
+            $("modelStatus").textContent = fallback ? "使用内置回退列表 · " + fallback : "模型列表可用";
           } catch (err) {
             setStatus("wait", "代理在线 · 模型列表异常");
             $("modelStatus").textContent = "无法读取模型列表 · " + err.message;
