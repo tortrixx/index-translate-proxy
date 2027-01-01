@@ -135,6 +135,15 @@ async function main() {
     return data.months.join(' / ');
   });
 
+  await test('GET /v1/probes 只读探测窗口', async () => {
+    const res = await request(BASE + '/v1/probes', { headers: authHeaders });
+    assertEqual(res.status, 200, '状态码');
+    const data = await res.json();
+    if (data.enabled === false) return '未启用探测';
+    assert(data.enabled === true && data.samples?.length === 48, '缺少半小时探测时段');
+    return data.samples.filter(s => s.results).length + ' 个时段有记录';
+  });
+
   await test('GET /v1/models 返回模型列表', async () => {
     const res = await request(`${BASE}/v1/models`, { headers: { Origin: 'https://example.com', ...authHeaders } });
     assertEqual(res.status, 200, '状态码');

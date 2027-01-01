@@ -1,0 +1,25 @@
+name: Model probes
+
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/main' && vars.PROBE_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: 检测上游模型
+        env:
+          PROBE_URL: ${{ vars.PROBE_URL }}
+          PROBE_SECRET: ${{ secrets.PROBE_SECRET }}
+        shell: bash
+        run: |
+          : "${PROBE_SECRET:?Missing PROBE_SECRET}"
+          curl --silent --show-error --fail --max-time 70 --proto '=https' \
+            --request POST --header "Authorization: Bearer $PROBE_SECRET" \
+            "$PROBE_URL/v1/probes" | jq -e 'select(.skipped == true or (.results | length) == 3)'

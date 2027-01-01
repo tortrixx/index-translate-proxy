@@ -862,3 +862,68 @@ test('真实调用按请求和尝试计数，排除自检，存储异常不影�
   assert.equal(failed.status, 503);
   assert.doesNotMatch(await failed.text(), /private datastore|local-only/);
 });
+
+test('探测独立鉴权、同一时段去重，逐模型直连且不写翻译统计', async t => {
+  const { createHash } = await import('node:crypto');
+  const token = 'a'.repeat(64);
+  const headers = { Authorization: 'Bearer ' + token };
+  const records = new Map();
+  const calls = [];
+  const store = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const [[cmd, key, ...args]] = JSON.parse(raw);
+    let result;
+    if (cmd === 'MGET') {
+      result = [key, ...args].map(k => records.get(k) ?? null);
+    } else {
+      assert.equal(cmd, 'SET');
+      assert.match(key, /:probe:\d+$/);
+      const [value, ...opts] = args;
+      if (value === 'pending') assert.deepEqual(opts, ['NX', 'EX', 90]);
+      else assert.deepEqual(opts, ['EX', 604800]);
+      result = opts.includes('NX') && records.has(key) ? null : 'OK';
+      if (result) records.set(key, value);
+    }
+    res.end(JSON.stringify([{ result }]));
+  });
+  const port = await listen(store);
+  t.after(() => { store.close(); store.closeAllConnections(); });
+  const mock = await startMock(t);
+  const names = [MODEL, FALLBACK_MODEL, 'Index-Translate-2B'];
+  for (const name of names) mock.respond(name, (req, res, body) => {
+    calls.push(body.model);
+    assert.equal(req.headers.authorization, undefined);
+    assert.equal(body.stream, false);
+    assert.equal(body.temperature, 0);
+    assert.equal(body.chat_template_kwargs.enable_thinking, false);
+    if (name === MODEL) return res.writeHead(503).end();
+    if (name === FALLBACK_MODEL) return res.end(JSON.stringify(translation));
+    res.end(JSON.stringify({ choices: [{ message: { content: 'OK' }, finish_reason: 'stop' }] }));
+  });
+  const p = await startProxy(t, {
+    UPSTREAM_BASE: mock.url, STATUS_ENABLED: '1', PROXY_API_KEY: 'client',
+    PROBE_SECRET_SHA256: createHash('sha256').update(token).digest('hex'),
+    UPSTASH_REDIS_REST_URL: 'http://127.0.0.1:' + port, UPSTASH_REDIS_REST_TOKEN: 'local', VERCEL: '',
+  });
+  const url = p.base + '/v1/probes';
+  const client = { headers: { Authorization: 'Bearer client' } };
+  assert.equal((await fetchLocal(url, { headers })).status, 401);
+  assert.equal((await fetchLocal(url, { ...client, method: 'POST' })).status, 403);
+  assert.equal((await fetchLocal(url, { method: 'POST' })).status, 403);
+  const wrong = { Authorization: 'Bearer ' + 'b'.repeat(64) };
+  assert.equal((await fetchLocal(url, { method: 'POST', headers: wrong })).status, 403);
+  assert.equal(records.size, 0);
+  const run = async () => (await fetchLocal(url, { method: 'POST', headers })).json();
+  const runs = await Promise.all([run(), run()]);
+  assert.equal(runs.filter(r => r.skipped).length, 1);
+  assert.deepEqual(calls, names);
+  const { samples } = await (await fetchLocal(url, client)).json();
+  assert.equal(samples.length, 48);
+  assert.equal(samples[1].slot - samples[0].slot, 1800000);
+  const { results } = samples.find(s => s.results);
+  assert.equal(results['35B'], 'HTTP 503');
+  assert.equal(results['9B'], 'invalid');
+  assert.ok(Number.isFinite(results['2B']));
+  assert.deepEqual(await (await fetchLocal(proxy.base + '/v1/probes')).json(), { enabled: false });
+});

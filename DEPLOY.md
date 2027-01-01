@@ -2,7 +2,7 @@
 
 ## 部署到 Vercel
 
-[一键部署](https://vercel.com/new/clone?repository-url=https://github.com/tortrixx/index-translate-proxy)或[导入已有仓库](https://vercel.com/new)，Framework Preset 选 **Other**。项目使用 Node.js 24.x，无需自定义构建命令。只使用翻译和模型自检时，无需 Redis 或环境变量。
+[一键部署](https://vercel.com/new/clone?repository-url=https://github.com/tortrixx/index-translate-proxy)或[导入已有仓库](https://vercel.com/new)，Framework Preset 选 **Other**。项目使用 Node.js 24.x，无需自定义构建命令。只使用翻译时，无需 Redis 或环境变量。
 
 也可以在仓库根目录使用 CLI。更新已有部署时，请确认关联的是原项目，以保留域名和环境配置。
 
@@ -29,8 +29,9 @@ npx vercel deploy --prod  # 验收后发布到生产
 | `CONNECT_TIMEOUT_MS` | `30000` | 每次尝试等待上游响应头的上限（毫秒） |
 | `IDLE_TIMEOUT_MS` | `55000` | 等待首块和后续各块的上限（毫秒） |
 | `STATUS_ENABLED` | 未设置 | 设为 `1` 开启日统计，需另配 Redis |
+| `PROBE_SECRET_SHA256` | 未设置 | 探测触发密钥的 SHA-256 摘要，仅配置在生产环境。需先启用统计 |
 
-首页的「插件配置」和「模型自检」共用同一组模型，来自 `GET /v1` 返回的 `usage.model` 和 `fallback_models`。例如，保持默认降级链并把默认模型改为 9B，页面只列出 9B 和 2B。关闭降级后，页面只显示默认模型。
+首页「插件配置」中的模型来自 `GET /v1` 返回的 `usage.model` 和 `fallback_models`。例如，保持默认降级链并把默认模型改为 9B，插件配置只列出 9B 和 2B。关闭降级后，插件配置只显示默认模型。
 
 **访问权限**　默认允许跨域，未设密钥时 API 和已启用的统计对外开放。代理不向上游转发客户端密钥、Cookie 或 Origin。请勿将密钥写入 URL。启用鉴权后，静态首页无法输入密钥，需通过带密钥的客户端查看统计和测试翻译。Vercel Deployment Protection 独立于代理鉴权。
 
@@ -42,7 +43,7 @@ npx vercel deploy --prod  # 验收后发布到生产
 
 1. 在项目的 Storage 中[连接 Upstash Redis](https://vercel.com/docs/redis)。若只需要线上数据，仅连接 **Production**。只用免费额度时，确认选择 **Free**、关闭自动升级及付费附加项，再创建实例。
 2. 确认目标环境有同一数据库的 `KV_REST_API_URL` 和 `KV_REST_API_TOKEN`。也可用 `UPSTASH_REDIS_REST_URL` 和 `UPSTASH_REDIS_REST_TOKEN`，配置后优先使用这组。需要 HTTPS REST 地址和读写令牌，不能用只读令牌。密钥仅保存在服务端。
-3. 在同一环境设置 `STATUS_ENABLED=1` 并重新部署。确认 `GET /v1/status` 返回 `"enabled":true`，用插件翻译一段文字，稍后刷新首页核对当日 API 和模型计数。页面自检和验收脚本带有 `X-Proxy-Self-Check: 1`，不会增加计数。此标记可由客户端指定，不用于鉴权。
+3. 在同一环境设置 `STATUS_ENABLED=1` 并重新部署。确认 `GET /v1/status` 返回 `"enabled":true`，用插件翻译一段文字，稍后刷新首页核对当日 API 和模型计数。验收脚本带有 `X-Proxy-Self-Check: 1`，不会增加计数。此标记可由客户端指定，不用于鉴权。
 4. 要关闭统计，移除 `STATUS_ENABLED` 并重新部署。关闭后接口返回 `{"enabled":false}`，已存数据按原期限过期。
 
 ### 统计口径
@@ -60,6 +61,24 @@ Redis 按环境和月份保存每日计数与耗时总和，不存原文、译�
 正文逐块发送，代理在结束响应前最多等待 1.8 秒写入统计。此等待可能延迟客户端读到响应结束标记，不计入翻译统计的平均耗时。写入失败不会重试或改写译文，存储故障、连接中断或函数提前终止可能漏记。
 
 按每次[事务](https://upstash.com/docs/redis/features/restapi)含 `MULTI` 和 `EXEC` 估算，一次常规单模型翻译约 7 条命令，读取一页约 5 条，降级会增加用量。公开访问也会消耗额度。请以实例的用量面板和[计费说明](https://upstash.com/docs/redis/overall/billing)为准。
+
+## 启用模型探测
+
+先启用上述 Redis 统计。使用有仓库管理权限的 GitHub CLI 在仓库根目录执行以下命令。生成的随机密钥只写入 GitHub Actions Secret，终端输出摘要。请替换为自己的 HTTPS 域名，不带路径和尾斜杠。
+
+```bash
+gh variable set PROBE_URL --body https://api.example.com
+secret=$(openssl rand -hex 32)
+printf %s "$secret" | gh secret set PROBE_SECRET
+printf %s "$secret" | openssl dgst -sha256
+unset secret
+```
+
+将输出末尾的 64 位小写十六进制摘要填入 Vercel Production 的 `PROBE_SECRET_SHA256` 并重新部署。在 Actions → Model probes 手动运行一次，检查 `GET /v1/probes`。删除仓库变量 `PROBE_URL` 可暂停探测，移除 Vercel 摘要并重新部署可关闭入口。
+
+[工作流](.github/workflows/probe.yml)计划在每小时第 7、37 分钟向 `POST /v1/probes` 发送独立的 Bearer 密钥。服务器按实际开始时间归入半小时时段，同一时段重复触发会跳过。调度可能延迟，时段开始 15 分钟后仍无记录会显示缺测，迟到的记录可在刷新后看到。失败计入探测总数，缺测不计。连续两个时段失败标红。任务成功只表示完成采集或去重。
+
+探测固定依次请求 35B-A3B、9B、2B，使用同一短句和非流式参数，每个最多 15 秒。每天计划 144 次上游请求，无重试，不读写冷却状态或翻译统计。Redis 单独保留 7 天的时间戳、耗时或错误类别，不保存译文。页面只读取最近 48 个时段。
 
 ## 绑定自定义域名
 
@@ -84,6 +103,6 @@ PROXY_URL=https://api.example.com node test/live-check.mjs
 | 返回登录页、401 或 403 | 检查 Vercel 部署保护、代理密钥和域名挑战规则。代理密钥不能代替平台登录 |
 | CORS 报错或 404 | 核对插件 Base URL 末尾的 `/v1`、部署中的显式路由与重写规则 |
 | 返回 413 | 压缩图片或减小单批请求体 |
-| 模型列表正常但翻译失败 | 检查 `X-Proxy-Fallback`，列表可能已回退。展开「模型自检」分别测试各模型，查看实际响应头 `X-Proxy-Model` |
+| 模型列表正常但翻译失败 | 检查 `X-Proxy-Fallback`，列表可能已回退。检查「模型探测」或运行验收脚本，查看实际响应头 `X-Proxy-Model` |
 | 返回 429、504 或 SSE 中断 | 查看 `Retry-After` 及函数日志中的 `code`、`elapsed_ms` 和 `model_fallback`。用 `Server-Timing` 区分最后一次上游请求前、等待响应头、等待首块的耗时 |
-| 统计返回 503 或调用未入账 | 检查部署环境、REST 变量配对和剩余额度，查找日志 `status_write_failed`。自检、鉴权失败和请求校验失败都不计入统计 |
+| 统计返回 503 或调用未入账 | 检查部署环境、REST 变量配对和剩余额度，查找日志 `status_write_failed`。验收脚本、鉴权失败和请求校验失败都不计入统计 |

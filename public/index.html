@@ -39,12 +39,12 @@
       button:disabled { cursor: default; opacity: .58 }
       :focus-visible, label:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: 3px }
       [hidden] { display: none !important }
-      .line, .group, .tools, .stats, .legend, .btn, dd, .namebox {
+      .line, .group, .legend, dd {
         display: flex; align-items: center; gap: 10px;
       }
       .line { justify-content: space-between }
-      .line, dd, .namebox { flex-wrap: wrap }
-      .muted, small, .legend, .hint, dt, footer, #timing, #scope { font-size: 13px; color: var(--muted) }
+      .line, dd { flex-wrap: wrap }
+      .muted, small, .legend, dt, footer { font-size: 13px; color: var(--muted) }
       header { background: var(--surface); border-bottom: 1px solid var(--rule) }
       header > div, main { width: min(824px, 92%); margin: auto }
       header > div { min-height: 72px }
@@ -61,7 +61,7 @@
       main { padding: 30px 0 }
       .ok { color: var(--green); --tone: var(--ok) }
       .wait { color: var(--amber); --tone: var(--wait) }
-      .bad, .err { color: var(--red); --tone: var(--bad) }
+      .bad { color: var(--red); --tone: var(--bad) }
       #banner {
         --wash: color-mix(in srgb, var(--tone, var(--muted)) 6%, var(--surface));
         position: relative; isolation: isolate; overflow: hidden; border-radius: 16px;
@@ -83,62 +83,61 @@
       #modelStatus { overflow-wrap: anywhere }
       #refresh { border-radius: 50%; background: var(--surface); box-shadow: 0 0 0 1px var(--edge), var(--shadow); flex: none }
       .section { margin: 32px 0 15px; gap: 14px }
-      .check-tools { padding-bottom: 14px; gap: 10px }
-      .btn, .switch label {
-        font-size: 13px; font-weight: 550; justify-content: center; gap: 7px; white-space: nowrap;
-        border-radius: 8px; min-height: 34px; padding: 0 13px;
-      }
-      .btn { background: var(--surface); border: 1px solid var(--edge); box-shadow: 0 1px 2px #141c2c09 }
-      .btn svg { width: 14px; height: 14px }
-      .btn:not(:disabled):hover { color: var(--accent); border-color: currentColor }
-      .btn.primary { min-height: 38px; color: var(--inverse); background: var(--solid); border-color: transparent; padding: 0 15px }
-      .btn.primary:not(:disabled):hover { background: var(--accent); color: var(--inverse); border-color: transparent }
-      .switch { display: flex; padding: 3px; border-radius: 10px; background: var(--track) }
-      .switch label { display: grid; align-items: center; min-height: 32px; position: relative; color: var(--muted) }
-      .switch label:has(:checked) { color: var(--ink); background: var(--surface); box-shadow: 0 1px 3px #1118271a }
-      .switch input { position: absolute; width: 1px; opacity: 0 }
       .panel { background: var(--surface); border: 1px solid var(--edge); border-radius: 15px; box-shadow: var(--shadow) }
-      article, #report, #empty { padding: 16px 0 }
-      #models, article + article, #report, .legend, .config + .config { border-top: 1px solid var(--rule) }
-      .namebox { gap: 9px; min-width: 0 }
-      .namebox svg { color: var(--muted); width: 18px; height: 18px }
-      .name { font-size: 16px; letter-spacing: -.25px; font-weight: 620; overflow-wrap: anywhere }
+      .legend, .config + .config { border-top: 1px solid var(--rule) }
       .tag { color: var(--accent); background: color-mix(in srgb,var(--accent) 8%,var(--surface)); font-size: 11px; font-weight: 600; border-radius: 5px; padding: 2px 7px }
-      .stats { margin-left: auto; gap: 12px; white-space: nowrap }
-      .rate { font-size: 16px; font-weight: 620 }
-      .rate.idle { color: var(--muted); font-size: 13px; font-weight: 400 }
-      .bars { display: grid; grid-template-columns: repeat(30, minmax(0,1fr)); gap: 4px; margin: 13px 0 6px }
-      .bars i { height: 17px; border-radius: 3px; background: var(--tone, var(--track)); position: relative }
-      .bars .wait { background-image: repeating-linear-gradient(120deg, transparent 0 3px, #ffffff58 3px 5px) }
-      .bars .bad::after { content: ""; position: absolute; inset: 45% 20%; background: var(--surface) }
-      .bars i[title]:hover { outline: 2px solid var(--tone); outline-offset: 1px }
       .legend { gap: 16px; padding: 14px 24px; flex-wrap: wrap; font-size: 12px }
-      .settings .legend { padding-inline: 0 }
       .legend span::before { content: ""; display: inline-block; margin-right: 6px; width: 8px; height: 8px; border-radius: 2px; background: var(--tone, var(--track)) }
       .legend small { margin-left: auto; font-size: inherit }
       summary { list-style: none; display: flex; align-items: center; gap: 6px }
       summary::-webkit-details-marker { display: none }
       summary::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin: -3px 3px 0 4px; flex: none }
       details[open] > summary::after { transform: rotate(225deg); margin-top: 3px }
-      .history summary { min-height: 30px; font-size: 13px; color: var(--muted) }
-      .latest { margin-right: auto; overflow-wrap: anywhere }
-      .history ol { max-height: 210px; overflow: auto; padding: 0; list-style: none }
-      .history li { padding: 9px 0; border-top: 1px solid var(--rule); font-size: 13px; overflow-wrap: anywhere }
-      .hint { min-height: 30px; display: flex; align-items: center }
-      .failure { margin-top: 5px; font-size: 13px; overflow-wrap: anywhere }
-      #report { background: var(--page) }
-      #result, #timing, dd, pre { overflow-wrap: anywhere }
-      #timing strong { display: inline-block; color: var(--ink); margin-bottom: 8px }
-      #result { margin: 6px 0 }
-      pre { white-space: pre-wrap; max-height: 280px; overflow: auto }
-      #rawBox summary { font-size: 13px; color: var(--muted) }
       .settings { margin-top: 20px; padding: 0 24px }
+      dd { overflow-wrap: anywhere }
+      #probePanel { padding: 0 24px }
+      #probeNote { padding: 14px 0; font-size: 13px; color: var(--muted) }
+      .duration { height: 5px; border-radius: 4px; margin-top: 10px; background: var(--track) }
+      .duration::before { content: ""; display: block; height: 100%; border-radius: inherit; background: var(--point); width: var(--width) }
+      #probePanel:has(#probeNote) + small { display: none }
+      .probe { padding: 16px 0 }
+      .probe + .probe, #probeDetail { border-top: 1px solid var(--rule) }
+      .probe strong::before {
+        content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 9px;
+        border-radius: 50%; background: var(--tone, var(--muted)); vertical-align: 2px;
+      }
+      .probe strong { color: var(--ink) }
+      .plot {
+        position: relative; height: 54px; margin-top: 10px; border-bottom: 1px solid var(--rule);
+        background: linear-gradient(var(--rule),var(--rule)) center/100% 1px no-repeat;
+      }
+      .plot svg { width: 100%; height: 100%; stroke: none; overflow: visible }
+      .plot path { vector-effect: non-scaling-stroke }
+      .plot i {
+        position: absolute; width: 8px; height: 8px; border-radius: 50%; transform: translate(-50%,50%);
+        background: var(--point); border: 1px solid var(--surface);
+      }
+      .plot i.missing { background: var(--surface); border-color: var(--muted) }
+      .plot i.failed { background: var(--bad) }
+      .plot::after { content: ""; position: absolute; inset: 0 auto 0 var(--cursor); border-left: 1px dashed var(--muted); pointer-events: none }
+      .plot input { appearance: none; position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; touch-action: pan-y; cursor: crosshair }
+      .plot:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 5px }
+      #probeAxis { font-size: 12px; margin: -5px 0 12px }
+      #probeDetail { padding: 12px 0; gap: 6px; font-size: 13px }
+      #probes > small { display: block; margin-top: 10px; font-size: 12px }
+      @media (max-width: 620px) {
+        #probePanel { padding: 0 16px }
+        .probe .line { gap: 5px }
+        .probe { font-size: 13px; padding: 13px 0 }
+        #probeDetail { font-size: 12px }
+        #probeDetail strong { width: 100% }
+      }
       .config > summary:focus-visible { outline-offset: -4px; border-radius: 10px }
       .config > summary { margin: 0 -10px; padding: 0 10px; min-height: 58px; font-weight: 580; font-size: 15px; gap: 10px }
       .config > summary svg { color: var(--muted) }
       .config > summary::after { margin-left: auto; color: var(--muted) }
       dl { display: grid; grid-template-columns: 112px minmax(0,1fr); gap: 10px; align-items: center; padding: 3px 0 22px }
-      code, pre { font: 13px/1.6 ui-monospace, Menlo, monospace }
+      code { font: 13px/1.6 ui-monospace, Menlo, monospace }
       @media (min-width: 621px) { dt:has(+ #modelList) { align-self: start; padding-top: 5px } }
       #modelList { display: grid; justify-items: start; gap: 2px }
       .copy-value {
@@ -174,19 +173,8 @@
         .signal { width: 30px; height: 30px }
         .signal svg { width: 19px; height: 19px }
         h2 { font-size: 16px }
-        .tools { gap: 7px }
-        .switch label { padding: 0 10px }
-        .btn, .btn.primary { padding: 0 10px; min-height: 38px }
-        article, #report, #empty { padding: 14px 0 }
-        .namebox, .stats { gap: 7px }
-        .stats button svg, .namebox svg { display: none }
-        .name, .rate { font-size: 15px }
-        .bars { gap: 3px; margin: 10px 0 4px }
-        .bars i { border-radius: 2px; height: 18px }
         .legend { padding: 13px 15px; justify-content: space-between; gap: 4px }
-        .history summary { min-height: 36px }
-        .checkedAt { display: none }
-        .history summary, small, .hint, #scope, .muted { font-size: 12px }
+        small, .muted { font-size: 12px }
         .settings { padding: 0 15px }
         .config > summary { min-height: 54px }
         dl { grid-template-columns: 1fr; gap: 4px }
@@ -197,12 +185,6 @@
       }
       @media (max-width: 365px) {
         .tag { padding: 2px 4px }
-        .stats, .namebox { gap: 5px }
-        .stats button { padding: 0 7px }
-        .stats .count { font-size: 11px }
-        .primary svg { display: none }
-        .tools { gap: 4px }
-        .stats button { min-width: 44px }
       }
       .period { gap: 5px; font-size: 14px; color: var(--muted); font-weight: 500 }
       .period button:disabled { opacity: .35 }
@@ -228,8 +210,8 @@
       .service .poor, .legend .poor { --tone: #ea6518 }
       .service .summary { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline }
       .calendar input { appearance: none; position: absolute; inset: -6px 0; margin: 0; width: 100%; height: 37px; cursor: crosshair; opacity: 0; touch-action: pan-y }
-      .calendar input::-webkit-slider-thumb { appearance: none; width: 1px; height: 30px }
-      .calendar input::-moz-range-thumb { width: 1px; height: 30px; border: none }
+      .plot input::-webkit-slider-thumb, .calendar input::-webkit-slider-thumb { appearance: none; width: 1px; height: 30px }
+      .plot input::-moz-range-thumb, .calendar input::-moz-range-thumb { width: 1px; height: 30px; border: none }
       .calendar:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px }
       .calendar i.active { outline: 2px solid var(--ink); outline-offset: 1px }
       .calendar output {
@@ -276,7 +258,6 @@
     <svg width="0" height="0" style="position:absolute" aria-hidden="true">
       <symbol id="copyIcon" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></symbol>
       <symbol id="copiedIcon" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
-      <symbol id="play" viewBox="0 0 20 20"><path d="M5 3.6v12.8L16 10Z"/></symbol>
     </svg>
     <header>
       <div class="line">
@@ -308,15 +289,23 @@
             <small id="modelStatus">等待模型列表</small>
           </div>
         </div>
-        <button class="icon" id="refresh" aria-label="刷新代理、模型列表和调用统计" title="刷新状态">
+        <button class="icon" id="refresh" aria-label="刷新代理、模型探测和翻译统计" title="刷新状态">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v5h-5M4 19v-5h5M4.5 9A8 8 0 0 1 20 10M4 14a8 8 0 0 0 15.5 1"/></svg>
         </button>
       </div>
+      <section id="probes" aria-labelledby="probeTitle" hidden>
+        <div class="section line">
+          <h2 id="probeTitle">模型探测</h2>
+          <small>最近 24 小时 · 每 30 分钟</small>
+        </div>
+        <div class="panel" id="probePanel"></div>
+        <small>短句翻译耗时 · 北京时间 · 红点为失败，空心点为缺测</small>
+      </section>
       <section aria-labelledby="systemTitle">
         <div class="section line system-head">
           <div>
             <h2 id="systemTitle">翻译统计</h2>
-            <small>API 按请求、模型按尝试统计 · 北京时间 · 不含自检</small>
+            <small>API 按请求、模型按尝试统计 · 北京时间 · 不含探测</small>
           </div>
           <div class="group period" id="paging" hidden>
             <button class="icon" id="older" aria-label="前三个月"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg></button>
@@ -334,30 +323,6 @@
         </div>
       </section>
       <div class="panel settings">
-        <details class="config">
-          <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>模型自检</summary>
-          <div class="line check-tools">
-            <p id="scope">成功率仅统计本浏览器各模型最近 30 次自检</p>
-            <div class="tools">
-              <div class="switch" role="radiogroup" aria-label="自检方式">
-                <label><input type="radio" name="mode" value="stream" checked>流式</label>
-                <label><input type="radio" name="mode" value="normal">普通</label>
-              </div>
-              <button id="all" class="btn primary" disabled><svg aria-hidden="true"><use href="#play"/></svg><span>全部测试</span></button>
-            </div>
-          </div>
-          <p id="empty" class="muted">正在获取模型配置…</p>
-          <div id="models"></div>
-          <div id="report" hidden>
-            <div id="timing" role="status"></div>
-            <p id="result"></p>
-            <details id="rawBox" hidden><summary>查看响应</summary><pre id="raw"></pre></details>
-          </div>
-          <div class="legend">
-            <span class="ok">成功</span><span class="wait">降级</span><span class="bad">失败</span><span>无记录</span>
-            <small>较早 → 最新</small>
-          </div>
-        </details>
         <details class="config">
           <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6 4-4m0 8 4-4M9 7l8 8m-7-7-5 5a4 4 0 0 0 6 6l5-5M5 19l-3 3"/></svg>插件配置</summary>
           <dl>
@@ -389,27 +354,6 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#copyIcon"/></svg>
       </button>
     </template>
-    <template id="row">
-      <article>
-        <div class="line">
-          <div class="namebox">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></svg>
-            <strong class="name"></strong><span class="tag" hidden>默认</span>
-          </div>
-          <div class="stats">
-            <span class="count muted" title="成功次数 / 自检次数"></span><span class="rate"></span>
-            <button class="btn"><svg aria-hidden="true"><use href="#play"/></svg><span>测试</span></button>
-          </div>
-        </div>
-        <div class="bars" aria-hidden="true"></div>
-        <div class="hint">尚无记录，点击测试发送翻译请求</div>
-        <details class="history" hidden>
-          <summary><span class="latest"></span><span class="checkedAt"></span><span>历史</span></summary>
-          <ol tabindex="0"></ol>
-        </details>
-        <p class="failure err" hidden></p>
-      </article>
-    </template>
     <script>
       (() => {
         const $ = (id) => document.getElementById(id);
@@ -430,11 +374,6 @@
           $("wave").append(path);
         }
         const modelList = $("modelList");
-        const result = $("result");
-        const timing = $("timing");
-        const rows = new Map();
-        let checking = false;
-        let testing = false;
 
         let page = 0;
         let pending;
@@ -611,16 +550,6 @@
           $("status").textContent = text;
         }
 
-        function setResult(text, isError = false) {
-          result.classList.toggle("err", isError);
-          result.textContent = text;
-        }
-
-        function showRaw(data) {
-          $("rawBox").hidden = false;
-          $("raw").textContent = typeof data === "string" ? data : JSON.stringify(data, null, 2);
-        }
-
         function copyValue(value, label, isDefault = false) {
           const button = $("copyValue").content.firstElementChild.cloneNode(true);
           const icon = button.querySelector("use");
@@ -654,133 +583,169 @@
 
         $("apiBase").append(copyValue(apiBase, "复制接口地址"));
 
-        const historyKey = "index-translate:checks:v1";
-        const labels = { ok: "成功", wait: "降级", bad: "失败" };
-        const shortName = name => name.replace(/^Index-Translate-/, "");
-        const records = Object.create(null);
-        let memoryOnly = false;
-        function loadHistory() {
-          if (memoryOnly) return;
-          try {
-            const saved = JSON.parse(localStorage.getItem(historyKey));
-            for (const [name, items] of Object.entries(saved || {})) {
-              if (Array.isArray(items)) records[name] = items.filter(item =>
-                item && Object.hasOwn(labels, item.kind) && Number.isFinite(item.ms) &&
-                Number.isFinite(item.at) && (item.kind !== "wait" || typeof item.served === "string")
-              ).slice(-30);
-            }
-          } catch { /* 存储不可用时仍可运行自检。 */ }
+        const probeIds = ["35B", "9B", "2B"];
+        const probeClock = new Intl.DateTimeFormat("zh-CN", {
+          timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+        });
+        function probeValue(value) {
+          if (Number.isFinite(value)) return (value / 1000).toFixed(2) + " s";
+          return { timeout: "超时", network: "连接失败", invalid: "响应异常" }[value] || value || "缺测";
         }
-        loadHistory();
 
-        function record(name, item) {
-          loadHistory();
-          records[name] = [...(records[name] || []), item].slice(-30);
-          if (memoryOnly) return;
+        function probeNote(text) {
+          const note = document.createElement("div");
+          note.id = "probeNote";
+          note.textContent = text;
+          return note;
+        }
+
+        function renderProbes(samples) {
+          const panel = $("probePanel");
+          const first = samples.findIndex(s => s.results);
+          if (first < 0) {
+            panel.replaceChildren(probeNote("最近 24 小时暂无探测记录"));
+            return;
+          }
+          // 只从第一条记录开始绘制，让刚启用时的少量样本也能读清。
+          samples = samples.slice(first);
+          const last = samples.length - 1;
+          const max = Math.max(1000, ...samples.flatMap(s => Object.values(s.results || {})).filter(Number.isFinite));
+          const stamp = sample => probeClock.format(sample.at ?? sample.slot);
+          const detail = document.createElement("div");
+          detail.id = "probeDetail";
+          detail.className = "line";
+          const charts = [];
+          let selected;
+          function select(i) {
+            if (selected === i) return;
+            selected = i;
+            const sample = samples[i];
+            const time = document.createElement("strong");
+            time.textContent = stamp(sample);
+            detail.replaceChildren(time);
+            for (const id of probeIds) {
+              const item = document.createElement("span");
+              const value = sample.results?.[id];
+              if (typeof value === "string") item.className = "bad";
+              item.textContent = serviceNames[id] + "　" + probeValue(value);
+              detail.append(item);
+            }
+            panel.style.setProperty("--cursor", i / last * 100 + "%");
+            const text = [...detail.children].map(el => el.textContent).join("，");
+            for (const chart of charts) {
+              const input = chart.querySelector("input");
+              input.value = i;
+              input.setAttribute("aria-valuetext", text);
+            }
+          }
+          for (const [n, id] of probeIds.entries()) {
+            const values = samples.map(s => s.results?.[id]);
+            const latest = values.at(-1);
+            const failed = typeof latest === "string";
+            const down = failed && typeof values.at(-2) === "string";
+            const row = document.createElement("div");
+            row.className = "probe";
+            row.innerHTML = '<div class="line"><strong></strong><div class="group"><b></b><small></small></div></div>' +
+              '<div class="plot"><input type="range" min="0"></div>';
+            const name = row.querySelector("strong");
+            name.textContent = serviceNames[id];
+            name.className = latest == null ? "" : down ? "bad" : failed ? "wait" : "ok";
+            row.querySelector("b").textContent = down ? "连续失败" : probeValue(latest);
+            row.querySelector("small").textContent = values.filter(Number.isFinite).length + "/" +
+              values.filter(v => v != null).length + " 次成功";
+
+            const plot = row.querySelector(".plot");
+            const color = ["#7678ed", "#159c84", "#478fcd"][n];
+            plot.style.setProperty("--point", color);
+            charts.push(row);
+            if (!last) {
+              plot.className = "duration";
+              plot.replaceChildren();
+              plot.style.setProperty("--width", Number.isFinite(latest) ? latest / max * 100 + "%" : "0%");
+              continue;
+            }
+            // 共用纵轴，断线两端和孤立样本单独标点，缺测不算作零耗时。
+            let line = "", area = "";
+            for (let i = 0; i <= last; i++) {
+              const v = values[i];
+              const y = Number.isFinite(v) ? v / max * 90 : 0;
+              const start = !Number.isFinite(values[i - 1]);
+              const end = !Number.isFinite(values[i + 1]);
+              if (Number.isFinite(v)) {
+                const point = (i * 16) + " " + (100 - y);
+                line += (start ? "M" : "L") + point;
+                area += (start ? "M" + i * 16 + " 100" : "") + "L" + point + (end ? "V100Z" : "");
+                if (!start && !end) continue;
+              }
+              const dot = document.createElement("i");
+              dot.className = v == null ? "missing" : Number.isFinite(v) ? "" : "failed";
+              dot.style.left = i / last * 100 + "%";
+              dot.style.bottom = y + "%";
+              plot.prepend(dot);
+            }
+            plot.insertAdjacentHTML("afterbegin", `<svg viewBox="0 0 ${last * 16} 100" preserveAspectRatio="none" aria-hidden="true">
+              <defs><linearGradient id="fade${n}" x2="0" y2="1"><stop stop-color="${color}" stop-opacity=".24"/><stop offset="1" stop-color="${color}" stop-opacity=".02"/></linearGradient></defs>
+              <path d="${area}" fill="url(#fade${n})"/><path d="${line}" fill="none" stroke="${color}"/></svg>`);
+            const input = plot.querySelector("input");
+            input.max = last;
+            input.setAttribute("aria-label", serviceNames[id] + " 探测时间");
+            input.oninput = () => select(input.valueAsNumber);
+            input.onpointerdown = event => {
+              if (!event.isPrimary || event.button !== 0) return;
+              event.preventDefault();
+              input.focus({ preventScroll: true });
+              input.setPointerCapture(event.pointerId);
+              point(event);
+            };
+            input.onpointermove = input.onpointerup = point;
+            function point(event) {
+              const rect = plot.getBoundingClientRect();
+              select(Math.min(last, Math.max(0, Math.round((event.clientX - rect.left) / rect.width * last))));
+            }
+          }
+          if (!last) {
+            panel.replaceChildren(...charts, probeNote(stamp(samples[last]) + " 北京时间 · 首轮短句耗时，下一轮起显示趋势"));
+            return;
+          }
+          const axis = document.createElement("div");
+          axis.id = "probeAxis";
+          axis.className = "line muted";
+          for (const i of [0, last]) {
+            const label = document.createElement("span");
+            label.textContent = stamp(samples[i]);
+            axis.append(label);
+          }
+          panel.replaceChildren(...charts, axis, detail);
+          select(last);
+        }
+
+        async function loadProbes() {
           try {
-            localStorage.setItem(historyKey, JSON.stringify(records));
+            const res = await fetch(apiBase + "/probes", { signal: AbortSignal.timeout(6000) });
+            if (res.status === 401) { $("probes").hidden = true; return; }
+            if (!res.ok) throw new Error();
+            const data = await res.json();
+            if (data.enabled === false) { $("probes").hidden = true; return; }
+            renderProbes(data.samples);
           } catch {
-            memoryOnly = true;
-            $("scope").textContent = "浏览器存储不可用，仅保留本页最近 30 次自检";
+            $("probePanel").replaceChildren(probeNote("暂时无法读取探测记录，请刷新重试。"));
           }
-        }
-
-        function paint(row, name) {
-          const list = records[name] || [];
-          const last = list.at(-1);
-          const successes = list.filter(item => item.kind === "ok").length;
-          const rate = row.querySelector(".rate");
-          rate.classList.toggle("idle", !last);
-          rate.textContent = last ? (successes / list.length * 100).toFixed(1).replace(/\.0$/, "") + "%" : "未测试";
-          row.querySelector(".count").textContent = last ? successes + "/" + list.length + " 次" : "";
-          row.querySelector(".hint").hidden = !!last;
-          row.querySelector(".history").hidden = !last;
-          if (last) {
-            const mean = Math.round(list.reduce((sum, item) => sum + item.ms, 0) / list.length);
-            const state = document.createElement("span");
-            state.className = last.kind;
-            state.textContent = "上次" + outcome(last);
-            row.querySelector(".checkedAt").textContent = when(last) + "　";
-            row.querySelector(".latest").replaceChildren(state, " · " + last.ms + " ms　平均 " + mean + " ms");
-            const history = row.querySelector("ol");
-            history.setAttribute("aria-label", shortName(name) + " 自检历史");
-            history.replaceChildren();
-            for (const item of list.slice().reverse()) {
-              const li = document.createElement("li");
-              li.textContent = describe(item);
-              history.append(li);
-            }
-          }
-          const bars = row.querySelector(".bars");
-          bars.replaceChildren();
-          for (let i = list.length - 30; i < list.length; i++) {
-            const bar = document.createElement("i");
-            if (i >= 0) {
-              bar.className = list[i].kind;
-              bar.title = describe(list[i]);
-            }
-            bars.append(bar);
-          }
-        }
-
-        function outcome(item) {
-          return item.kind === "wait" ? "降级至 " + shortName(item.served) : labels[item.kind];
-        }
-
-        function when(item) {
-          return new Date(item.at).toLocaleString("zh-CN", {month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit"});
-        }
-
-        function describe(item) {
-          return [when(item), item.stream ? "流式" : "普通", outcome(item), item.ms + " ms"].join(" · ");
-        }
-
-        function lock(busy) {
-          for (const button of document.querySelectorAll(".tools input, #all, article button")) button.disabled = busy;
-          $("refresh").disabled = checking || busy;
-        }
-
-        function renderModels(names, model) {
-          $("models").replaceChildren();
-          rows.clear();
-          for (const name of names) {
-            modelList.append(copyValue(name, "复制 " + name, name === model));
-
-            const row = $("row").content.firstElementChild.cloneNode(true);
-            row.setAttribute("aria-label", name);
-            row.querySelector(".name").textContent = shortName(name);
-            row.querySelector(".tag").hidden = name !== model;
-            const button = row.querySelector("button");
-            button.setAttribute("aria-label", "测试 " + name);
-            button.onclick = () => run([name]);
-            rows.set(name, row);
-            $("models").append(row);
-            paint(row, name);
-          }
-          $("all").onclick = () => run(names);
+          $("probes").hidden = false;
         }
 
         async function refresh() {
-          checking = true;
-          void loadStatus(page);
-          lock(true);
+          $("refresh").disabled = true;
           $("refresh").setAttribute("aria-busy", "true");
-          $("report").hidden = true;
           modelList.textContent = "待确认";
           $("modelStatus").textContent = "正在检查模型列表";
           setStatus("", "正在检查代理");
-          await checkStatus();
-          checking = false;
-          $("refresh").disabled = testing;
+          await Promise.all([checkStatus(), loadProbes(), loadStatus(page)]);
+          $("refresh").disabled = false;
           $("refresh").removeAttribute("aria-busy");
           $("modelStatus").textContent += " · " + new Date().toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai" }) + " 北京时间";
         }
 
-        function unavailable(reason) {
-          $("models").replaceChildren();
-          rows.clear();
-          $("empty").hidden = false;
-          $("empty").textContent = reason;
+        function unavailable() {
           for (const key of ["modelList", "upstream", "endpoints", "authState", "keyHint"]) $(key).textContent = "—";
         }
 
@@ -789,7 +754,7 @@
             const res = await fetch(apiBase, { signal: AbortSignal.timeout(5000) });
             const data = await res.json();
             if (res.status === 401 && data.error?.code === "invalid_api_key") {
-              unavailable("此代理需要密钥，请在插件中配置后测试。");
+              unavailable();
               setStatus("wait", "代理在线 · 需要密钥");
               $("authState").textContent = "需要 API Key（PROXY_API_KEY）";
               $("keyHint").textContent = "填 PROXY_API_KEY 设置的值";
@@ -807,11 +772,11 @@
             $("endpoints").textContent = (data.endpoints || []).join("　");
             $("authState").textContent = "无需密钥，开放访问";
             modelList.replaceChildren();
-            renderModels([...new Set([model, ...(data.fallback_models || [])])], model);
-            $("empty").hidden = true;
-            lock(false);
+            for (const name of new Set([model, ...(data.fallback_models || [])])) {
+              modelList.append(copyValue(name, "复制 " + name, name === model));
+            }
           } catch (err) {
-            unavailable("暂时无法自检，请刷新代理状态后重试。");
+            unavailable();
             setStatus("bad", "代理状态异常");
             $("modelStatus").textContent = err.message;
             return;
@@ -830,178 +795,6 @@
             setStatus("wait", "代理在线 · 模型列表异常");
             $("modelStatus").textContent = "无法读取模型列表 · " + err.message;
           }
-        }
-
-        function buildBody(stream, model) {
-          return JSON.stringify({
-            model,
-            messages: [{
-              role: "user",
-              content: "请将以下文本翻译为英语，直接输出翻译结果，不要进行任何解释。\n\n技术赋能创作，让交流跨越语言的界限。",
-            }],
-            max_tokens: 256,
-            stream,
-          });
-        }
-
-        async function readSse(res, t0) {
-          if (!/^text\/event-stream(?:;|$)/i.test(res.headers.get("content-type") || "") || !res.body) {
-            await res.body?.cancel();
-            throw new Error("服务未返回 SSE");
-          }
-          const reader = res.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = "";
-          let data = [];
-          let text = "";
-          let complete = false;
-          let stopped = false;
-          let firstChunkAt;
-          let firstTextAt;
-
-          try {
-            for (;;) {
-              const { value, done } = await reader.read();
-              if (value?.length) firstChunkAt ??= performance.now() - t0;
-              buffer += decoder.decode(value, { stream: !done });
-              for (;;) {
-                const end = buffer.search(/[\r\n]/);
-                if (end < 0 || (!done && buffer[end] === "\r" && end === buffer.length - 1)) break;
-                const line = buffer.slice(0, end);
-                const newline = buffer.startsWith("\r\n", end) ? 2 : 1;
-                buffer = buffer.slice(end + newline);
-                if (line === "" && data.length) {
-                  if (complete) throw new Error("[DONE] 后仍有数据");
-                  const payload = data.join("\n");
-                  data = [];
-                  if (payload === "[DONE]") {
-                    complete = true;
-                    continue;
-                  }
-                  const event = JSON.parse(payload);
-                  if (event.error) throw new Error(event.error.message || "上游返回 SSE 错误");
-                  const choice = event.choices?.[0];
-                  if (choice?.finish_reason != null) {
-                    if (choice.finish_reason !== "stop") throw new Error("流式翻译未正常结束");
-                    stopped = true;
-                  }
-                  const content = choice?.delta?.content;
-                  if (typeof content !== "string") continue;
-                  text += content;
-                  if (firstTextAt === undefined && text.trim()) firstTextAt = performance.now() - t0;
-                  setResult(text);
-                } else if (line.startsWith("data:")) {
-                  data.push(line.slice(5).replace(/^ /, ""));
-                }
-              }
-              if (done) break;
-            }
-            if (!complete) throw new Error("流式响应提前结束，缺少 [DONE]");
-            if (data.length || buffer.trim()) throw new Error("流式响应末尾不完整");
-            if (!stopped) throw new Error("流式翻译未正常结束");
-            if (!text.trim()) throw new Error("未收到译文");
-            return {
-              text,
-              summary: "首块 " + Math.round(firstChunkAt) + " ms · 首段译文 " + Math.round(firstTextAt) + " ms",
-            };
-          } catch (err) {
-            if (text) showRaw(text);
-            await reader.cancel().catch(() => {});
-            throw err;
-          } finally {
-            reader.releaseLock();
-          }
-        }
-
-        async function run(names) {
-          testing = true;
-          lock(true);
-          $("report").hidden = false;
-          const stream = document.querySelector('input[name="mode"]:checked').value === "stream";
-          try {
-            const totals = { ok: 0, wait: 0, bad: 0 };
-            for (const [index, name] of names.entries()) {
-              const row = rows.get(name);
-              const failure = row.querySelector(".failure");
-              failure.hidden = true;
-              row.querySelector("button span").textContent = "测试中";
-              if (names.length > 1) $("all").querySelector("span").textContent = "测试 " + (index + 1) + "/" + names.length;
-              const item = await selfCheck(stream, name);
-              totals[item.kind]++;
-              if (item.kind === "bad") {
-                failure.textContent = result.textContent;
-                failure.hidden = false;
-              }
-              record(name, item);
-              paint(row, name);
-              row.querySelector("button span").textContent = "测试";
-            }
-            if (names.length > 1) {
-              const summary = document.createElement("strong");
-              summary.textContent = "本轮成功 " + totals.ok + " · 降级 " + totals.wait + " · 失败 " + totals.bad;
-              timing.prepend(summary, document.createElement("br"));
-            }
-          } finally {
-            $("all").querySelector("span").textContent = "全部测试";
-            testing = false;
-            lock(false);
-          }
-        }
-
-        async function selfCheck(stream, model) {
-          let kind = "bad";
-          let served;
-          let ms;
-          $("rawBox").hidden = true;
-          $("rawBox").open = false;
-          $("raw").textContent = "";
-          timing.textContent = shortName(model) + " 请求中…";
-          setResult("");
-          const t0 = performance.now();
-          try {
-            const res = await fetch(apiBase + "/chat/completions", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-Proxy-Self-Check": "1" },
-              body: buildBody(stream, model),
-              signal: AbortSignal.timeout(57_000),
-            });
-            if (!res.ok) {
-              const raw = await res.text();
-              showRaw(raw);
-              let detail = raw;
-              try {
-                detail = JSON.parse(raw)?.error?.message || raw;
-              } catch { /* 上游也可能返回纯文本。 */ }
-              throw new Error("HTTP " + res.status + " · " + String(detail).slice(0, 400));
-            }
-
-            let text;
-            let summary;
-            served = res.headers.get("x-proxy-model");
-            if (stream) {
-              ({ text, summary } = await readSse(res, t0));
-              showRaw(text);
-            } else {
-              const data = await res.json();
-              showRaw(data);
-              if (data.error) throw new Error(data.error.message || "上游返回翻译错误");
-              if (data.choices?.[0]?.finish_reason !== "stop") throw new Error("翻译未正常结束");
-              text = data.choices?.[0]?.message?.content;
-              if (typeof text !== "string" || !text.trim()) throw new Error("未收到译文");
-              if (Number.isFinite(data.usage?.total_tokens)) summary = data.usage.total_tokens + " tokens";
-            }
-            if (!served) throw new Error("无法确认实际模型");
-            kind = served === model ? "ok" : "wait";
-            setResult(text.trim());
-            ms = Math.round(performance.now() - t0);
-            const elapsed = "耗时 " + ms + " ms";
-            const fallbackNote = served !== model ? "已降级为 " + served : "";
-            timing.textContent = [shortName(model), stream ? "流式正常" : "翻译正常", fallbackNote, elapsed, summary].filter(Boolean).join(" · ");
-          } catch (err) {
-            timing.textContent = shortName(model) + " 自检失败";
-            setResult(err.name === "TimeoutError" ? "自检请求超时" : err.message, true);
-          }
-          return { at: Date.now(), ms: ms ?? Math.round(performance.now() - t0), kind, served, stream };
         }
 
         $("refresh").onclick = refresh;
