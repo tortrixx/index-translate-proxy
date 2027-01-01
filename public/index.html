@@ -588,7 +588,7 @@
           timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
         });
         function probeValue(value) {
-          if (Number.isFinite(value)) return (value / 1000).toFixed(2) + " s";
+          if (Number.isFinite(value)) return value < 1000 ? value + " ms" : (Math.round(value / 10) / 100).toFixed(2) + " s";
           return { timeout: "超时", network: "连接失败", invalid: "响应异常" }[value] || value || "缺测";
         }
 
@@ -704,7 +704,7 @@
             }
           }
           if (!last) {
-            panel.replaceChildren(...charts, probeNote(stamp(samples[last]) + " 北京时间 · 首轮短句耗时，下一轮起显示趋势"));
+            panel.replaceChildren(...charts, probeNote(stamp(samples[last]) + " 北京时间 · 下轮起显示趋势"));
             return;
           }
           const axis = document.createElement("div");
