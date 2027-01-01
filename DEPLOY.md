@@ -56,11 +56,24 @@ npx vercel deploy --prod  # 验收后发布到生产
 
 ### 存储与额度
 
-Redis 按环境和月份保存每日计数与耗时总和，不存原文、译文、IP 或密钥。每月数据自该月最后一次写入起保留 366 天。没有定时探测或历史回填。
+Redis 按环境和月份保存每日计数与耗时总和，不存原文、译文、IP 或密钥。每月数据自该月最后一次写入起保留 366 天。主动探测独立存储，不回填历史。
 
 正文逐块发送，代理在结束响应前最多等待 1.8 秒写入统计。此等待可能延迟客户端读到响应结束标记，不计入翻译统计的平均耗时。写入失败不会重试或改写译文，存储故障、连接中断或函数提前终止可能漏记。
 
-按每次[事务](https://upstash.com/docs/redis/features/restapi)含 `MULTI` 和 `EXEC` 估算，一次常规单模型翻译约 7 条命令，读取一页约 5 条，降级会增加用量。公开访问也会消耗额度。请以实例的用量面板和[计费说明](https://upstash.com/docs/redis/overall/billing)为准。
+[Upstash Free](https://upstash.com/docs/redis/overall/billing) 每月含 50 万条命令、10 GB 带宽，存储上限为 250 MB。以下按单区域、单环境估算。计费看命令数，不能直接按 HTTP 请求数算。
+
+| 操作 | Redis 命令数 | 说明 |
+| --- | ---: | --- |
+| 半小时探测一轮 | 2 | 一次 SET NX 占位、一次 SET 保存三个模型结果。同一时段重复触发只执行占位检查，计 1 条 |
+| 读取探测图 | 1 | MGET 读 49 个键，返回 48 个时段 |
+| 读取翻译统计一页 | 3 | 三个月各一次 HGETALL |
+| 常规单模型翻译 | 7 | 请求和模型各两次 HINCRBY、一次 EXPIRE，另计 MULTI、EXEC。每多尝试一个已统计模型增加 2 条，由备用模型成功完成再加 1 条 |
+
+按 31 天、每天 48 轮计算，探测写入共 2,976 条，约占月额度的 0.60%。探测键 7 天过期，通常约 336 个，过期时间从落库起算。每个值是几十字节的 JSON，另有键名和数据库开销。
+
+两项都启用时，首页每次完全回源读取需 4 条命令。未设代理密钥时，成功的公开探测和统计响应分别允许边缘缓存 60 秒和 15 秒。鉴权环境及异常响应不共享缓存。每月 1 万次常规翻译、1 万次首页完全回源，连同定时写入约 112,976 条。未含额外翻页、重复触发、降级或其他应用。
+
+公开访问量没有硬上限。可在 Vercel → Storage → 对应数据库 → Open in Upstash 核对实际套餐和用量。接近上限时，优先检查真实翻译量和页面回源次数，按需限制访问或暂停统计。配额耗尽可能出现缺测或漏记，存储失败不应中断翻译。
 
 ## 启用模型探测
 
@@ -74,11 +87,27 @@ printf %s "$secret" | openssl dgst -sha256
 unset secret
 ```
 
-将输出末尾的 64 位小写十六进制摘要填入 Vercel Production 的 `PROBE_SECRET_SHA256` 并重新部署。在 Actions → Model probes 手动运行一次，检查 `GET /v1/probes`。删除仓库变量 `PROBE_URL` 可暂停探测，移除 Vercel 摘要并重新部署可关闭入口。
+将输出末尾的 64 位小写十六进制摘要填入 Vercel Production 的 `PROBE_SECRET_SHA256` 并重新部署。在 Actions → Model probes 手动运行一次，检查 `GET /v1/probes`。删除仓库变量 `PROBE_URL` 可跳过探测和维护，移除 Vercel 摘要并重新部署可关闭入口。停用统计前请先暂停工作流。
 
 [工作流](.github/workflows/probe.yml)计划在每小时第 7、37 分钟向 `POST /v1/probes` 发送独立的 Bearer 密钥。服务器按实际开始时间归入半小时时段，同一时段重复触发会跳过。调度可能延迟，时段开始 15 分钟后仍无记录会显示缺测，迟到的记录可在刷新后看到。失败计入探测总数，缺测不计。连续两个时段失败标红。任务成功只表示完成采集或去重。
 
 探测固定依次请求 35B-A3B、9B、2B，使用同一短句和非流式参数，每个最多 15 秒。每天计划 144 次上游请求，无重试，不读写冷却状态或翻译统计。Redis 单独保留 7 天的时间戳、耗时或错误类别，不保存译文。页面只读取最近 48 个时段。
+
+### 调度维护与恢复
+
+[GitHub 定时任务](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)只从默认分支运行，本项目要求该分支为 `main`。高负载时可能延迟或漏跑。公开仓库连续 60 天无活动时，GitHub 会自动停用定时工作流。
+
+每月 1 日和 15 日 UTC 03:23，独立的 `maintain` 作业调用本工作流的 [enable 接口](https://docs.github.com/en/rest/actions/workflows#enable-a-workflow)预防停用。只有这个作业使用 `actions: write`，不检出代码、不读取探测密钥、不产生提交或翻译。手动运行会同时验证两项作业。GitHub 未承诺对已启用的任务调用 enable 一定重置不活跃计时。已停用的工作流不能自行恢复。
+
+连续缺测时，先查看 Actions → Model probes 的运行记录及失败步骤，区别于上游模型失败。若状态为 `disabled_inactivity`，在仓库目录运行以下命令。不要自动恢复人为暂停的工作流。
+
+```bash
+gh workflow enable probe.yml
+gh workflow run probe.yml --ref main
+gh run list --workflow probe.yml --limit 5
+```
+
+确认新一轮写入后，等边缘缓存过期再刷新首页。不会为漏跑的时段补造样本。
 
 ## 绑定自定义域名
 
